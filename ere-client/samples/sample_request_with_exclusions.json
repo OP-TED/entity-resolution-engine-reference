@@ -1,0 +1,18 @@
+{
+  "type": "EntityMentionResolutionRequest",
+  "ere_request_id": "sample-002:01",
+  "timestamp": "2026-01-14T12:40:56Z",
+  "entity_mention": {
+    "identifiedBy": {
+      "source_id": "TEDSWS",
+      "request_id": "sample-002",
+      "entity_type": "http://www.w3.org/ns/org#Organization"
+    },
+    "content_type": "text/turtle",
+    "content": "epd:ent005 a org:Organization; org:legalName \"ACME Corporation\"; cccev:telephone \"+44 1924306780\" ."
+  },
+  "excluded_cluster_ids": [
+    "324fs3r345vx-bb45we",
+    "324fs3r345vx-cc67ui"
+  ]
+}

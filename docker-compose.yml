@@ -1,0 +1,250 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# ERE Prototype — Docker Compose
+# ─────────────────────────────────────────────────────────────────────────────
+# Defines the service topology for the ERE prototype deployment.
+#
+# Services:
+#   ere           — The Entity Resolution Engine (always started)
+#   redis         — Redis 7 message broker (optional, profile-gated)
+#   redis-insight — Redis GUI for inspecting queues (optional, profile-gated)
+#
+# Profiles allow selective activation of optional services:
+#   (none)          → ERE only (uses in-memory backends)
+#   --profile redis → ERE + Redis
+#   --profile redis-insight → ERE + Redis + Redis Insight
+#   --profile full  → All services
+#
+# Alternatively, use the override file to activate everything:
+#   docker compose -f docker-compose.yml -f docker-compose.redis.yml up
+#
+# Environment variables (set in .env or shell):
+#   REDIS_PORT         — Host port for Redis (default: 6379)
+#   REDISINSIGHT_PORT  — Host port for Redis Insight (default: 5540)
+#   ERE_REDIS_HOST     — Redis hostname for ERE (default: localhost)
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ─── ERE Service ─────────────────────────────────────────────────────────
+  # The main Entity Resolution Engine container.
+  # Builds from the local Dockerfile and mounts config/ as read-only volume
+  # so configuration changes don't require image rebuilds.
+  ere:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ere-prototype
+    restart: unless-stopped
+    volumes:
+      # Mount config directory for live configuration changes without rebuild.
+      # :ro = read-only (the container should not modify config files).
+      - ./config:/app/config:ro
+    environment:
+      # Path to the YAML config file inside the container.
+      # Defaults to the standard in-memory config for `make docker-up`.
+      # Override with ERE_CONFIG to select the Redis-backed config explicitly.
+      - ERE_CONFIG=${ERE_CONFIG:-/app/config/ere_config.yaml}
+      # Redis host override. Defaults to "redis" (Docker service name).
+      # Set to an IP/hostname when connecting to an external Redis.
+      - ERE_REDIS_HOST=${ERE_REDIS_HOST:-redis}
+      # Redis password override. Defaults to the shared dev password.
+      - ERE_REDIS_PASSWORD=${ERE_REDIS_PASSWORD:-${REDIS_PASSWORD:-changeme}}
+    networks:
+      - ere-network
+    # Dependency on Redis when the Redis profile is enabled.
+  #  depends_on:
+  #    redis:
+  #      condition: service_healthy
+  #      required: false
+
+  # ─── Redis (optional) ───────────────────────────────────────────────────
+  # Redis 7 on Alpine — used as the message broker between ERS and ERE.
+  # Activated only when a matching profile is specified.
+  # Configured with:
+  #   - AOF persistence (appendonly yes) for durability
+  #   - 256MB memory limit with LRU eviction
+  #   - Health check via redis-cli ping
+  redis:
+    image: redis:7-alpine
+    container_name: ere-redis
+    profiles:
+      - redis
+      - redis-insight
+      - full
+    restart: unless-stopped
+    ports:
+      # Map container port 6379 to host port (configurable via REDIS_PORT).
+      - "${REDIS_PORT:-6380}:6379"
+    volumes:
+      # Named volume for Redis data persistence across container restarts.
+      - redis-data:/data
+    command: >
+      redis-server
+      --appendonly yes
+      --requirepass ${REDIS_PASSWORD:-changeme}
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    healthcheck:
+      # Verify Redis is responsive before dependent services start.
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks:
+      - ere-network
+
+  # ─── Redis Insight (optional) ───────────────────────────────────────────
+  # Web-based GUI for inspecting Redis data, queues, and keys.
+  # Useful for debugging message flow between ERS and ERE.
+  # Access at http://localhost:5540 (or configured REDISINSIGHT_PORT).
+  redis-insight:
+    image: redis/redisinsight:latest
+    container_name: ere-redis-insight
+    profiles:
+      - redis-insight
+      - full
+    restart: unless-stopped
+    ports:
+      # Map Redis Insight web UI port to host.
+      - "${REDISINSIGHT_PORT:-5540}:5540"
+    volumes:
+      # Persist Redis Insight configuration (saved connections, preferences).
+      - redisinsight-data:/data
+    depends_on:
+      # Only start after Redis is healthy.
+      redis:
+        condition: service_healthy
+    networks:
+      - ere-network
+
+  # ─── MongoDB (optional — activate with --profile mongodb) ───────────────
+  # MongoDB 8.x document store for the MongoDB storage backend.
+  # Note: MongoDB is licensed under SSPL. For an OSI-compatible alternative,
+  # replace this with FerretDB (Apache 2.0) which is wire-protocol compatible.
+  mongodb:
+    image: mongo:8
+    container_name: ere-mongodb
+    profiles:
+      - mongodb
+      - full
+    restart: unless-stopped
+    ports:
+      - "${MONGODB_PORT:-27017}:27017"
+    volumes:
+      - mongodb-data:/data/db
+    environment:
+      # No authentication by default (development mode).
+      # For production, set MONGO_INITDB_ROOT_USERNAME and MONGO_INITDB_ROOT_PASSWORD.
+      - MONGO_INITDB_DATABASE=ere_prototype
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ere-network
+
+  # ─── Mongo Express (optional — activate with --profile mongodb) ─────────
+  # Web-based GUI for browsing and managing MongoDB data.
+  # Useful for inspecting entity and cluster documents during development.
+  # Access at http://localhost:8081 (or configured MONGO_EXPRESS_PORT).
+  mongo-express:
+    image: mongo-express:latest
+    container_name: ere-mongo-express
+    profiles:
+      - mongodb
+      - full
+    restart: unless-stopped
+    ports:
+      # Map Mongo Express web UI port to host.
+      - "${MONGO_EXPRESS_PORT:-8081}:8081"
+    environment:
+      # Connect to the MongoDB service by Docker service name.
+      ME_CONFIG_MONGODB_URL: "mongodb://mongodb:27017"
+      # Basic auth for the web UI (development defaults).
+      ME_CONFIG_BASICAUTH_USERNAME: ${MONGO_EXPRESS_USER:-admin}
+      ME_CONFIG_BASICAUTH_PASSWORD: ${MONGO_EXPRESS_PASSWORD:-admin}
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - ere-network
+
+  # ─── PostgreSQL + pgvector (optional — activate with --profile postgres) ─
+  # PostgreSQL 16 with pgvector extension for vector similarity search.
+  # Uses the pgvector/pgvector Docker image which includes the extension.
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: ere-postgres
+    profiles:
+      - postgres
+      - full
+    restart: unless-stopped
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: ere_prototype
+      POSTGRES_USER: ere
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ere_dev_password}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ere -d ere_prototype"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - ere-network
+
+  # ─── pgAdmin (optional — activate with --profile postgres) ──────────────
+  # Web-based GUI for managing and inspecting PostgreSQL databases.
+  # Useful for browsing ERE tables, running queries, and viewing pgvector data.
+  # Access at http://localhost:5050 (or configured PGADMIN_PORT).
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: ere-pgadmin
+    profiles:
+      - postgres
+      - full
+    restart: unless-stopped
+    ports:
+      # Map pgAdmin web UI port to host.
+      - "${PGADMIN_PORT:-5050}:80"
+    volumes:
+      # Persist pgAdmin configuration (saved servers, preferences).
+      - pgadmin-data:/var/lib/pgadmin
+    environment:
+      # Default login credentials for the pgAdmin web UI.
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@ere.local}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin}
+      # Disable usage statistics collection.
+      PGADMIN_DISABLE_POSTFIX: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - ere-network
+
+# ─── Volumes ───────────────────────────────────────────────────────────────────
+# Named volumes for data persistence across container restarts.
+volumes:
+  redis-data:
+    driver: local
+  redisinsight-data:
+    driver: local
+  mongodb-data:
+    driver: local
+  postgres-data:
+    driver: local
+  pgadmin-data:
+    driver: local
+
+# ─── Networks ──────────────────────────────────────────────────────────────────
+# Bridge network for inter-container communication.
+# Services reference each other by service name (e.g., "redis" as hostname).
+networks:
+  ere-network:
+    driver: bridge

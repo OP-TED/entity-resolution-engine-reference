@@ -1,0 +1,16 @@
+redis:
+  host: "localhost"
+  port: 6380
+  db: 0
+  password: "changeme"
+  request_channel: "ere:requests"
+  response_channel: "ere:responses"
+
+defaults:
+  source_id: "ere-client"
+  entity_type: "http://www.w3.org/ns/org#Organization"
+  content_type: "text/turtle"
+
+response:
+  timeout: 30
+  poll_interval: 1

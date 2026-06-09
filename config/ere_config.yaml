@@ -1,0 +1,133 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# ERE Prototype Configuration
+# ─────────────────────────────────────────────────────────────────────────────
+# This YAML file controls all configurable aspects of the ERE prototype.
+# Adjust values to tune clustering behaviour, messaging, and operational limits.
+#
+# All sections are optional — missing sections use sensible defaults defined
+# in ere/config.py. This allows minimal configs for simple deployments.
+#
+# For Docker deployments, see config/ere_config_docker.yaml which sets the
+# Redis host to the Docker service name.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ─── Service Identity ────────────────────────────────────────────────────────
+# Declares what this ERE instance is and what entity types it supports.
+service:
+  # Human-readable service name (appears in logs and startup banner).
+  name: "ere-prototype"
+  # Semantic version of this ERE deployment.
+  version: "0.1.0"
+  # Supported entity types (URIs). Requests for types not in this list
+  # are rejected with an EREErrorResponse.
+  # Add or remove types based on what your ERE implementation can handle.
+  supported_entity_types:
+    - "http://www.w3.org/ns/org#Organization"
+    - "http://xmlns.com/foaf/0.1/Person"
+
+# ─── Messaging / Transport ──────────────────────────────────────────────────
+# Controls how the ERE communicates with the ERS (request/response channels).
+messaging:
+  # Broker backend: "redis" for production, "in_memory" for testing.
+  # In-memory mode requires no external services but loses messages on restart.
+  backend: "redis"
+  redis:
+    # Redis server hostname. Use "localhost" for local dev, "redis" for Docker.
+    host: "localhost"
+    port: 6379
+    # Redis database number (0-15). Use different DBs to isolate environments.
+    db: 0
+    password: "changeme"
+    # Channel/queue names for the ERS–ERE contract.
+    # These must match what the ERS publishes to / consumes from.
+    request_channel: "ere:requests"
+    response_channel: "ere:responses"
+  # Maximum seconds to wait on BLPOP before re-checking the shutdown flag.
+  # Lower values = faster shutdown response. Higher values = less CPU usage.
+  poll_timeout: 5
+
+# ─── Clustering / Resolution ────────────────────────────────────────────────
+# Parameters controlling the entity resolution algorithm.
+# These directly affect clustering quality and should be tuned per domain.
+clustering:
+  # Similarity threshold (0.0–1.0).
+  # Entities with similarity >= this value join an existing cluster.
+  # Entities below this threshold create a new singleton cluster.
+  # Higher = stricter matching (fewer false positives, more singletons).
+  # Lower = looser matching (more merges, risk of false positives).
+  similarity_threshold: 0.75
+  # Confidence threshold for including a cluster in the candidate list.
+  # Clusters scoring below this are excluded from the response entirely.
+  confidence_threshold: 0.5
+  # Maximum number of candidate clusters to return per response.
+  # ERS selects positionally (candidates[0] is the primary assignment).
+  max_candidates: 5
+  # Algorithm for computing similarity between entity contents.
+  # Options: "cosine" (character-level), "jaccard" (token-level),
+  #          "levenshtein" (edit-distance based).
+  # Production EREs should replace these with domain-specific embeddings.
+  similarity_algorithm: "cosine"
+
+# ─── Storage ────────────────────────────────────────────────────────────────
+# Controls where clusters and entity mentions are persisted.
+storage:
+  # Backend: "in_memory" (testing), "mongodb" (document store), "postgres" (pgvector).
+  # In-memory storage is fast but all data is lost on service restart.
+  backend: "mongodb"
+
+  # MongoDB configuration (used when backend = "mongodb").
+  # Note: MongoDB 8.x is licensed under SSPL (not OSI-approved).
+  # FerretDB (Apache 2.0) is a wire-compatible alternative on the roadmap.
+  mongodb:
+    # Connection URI (supports auth, replica sets, SRV records).
+    uri: "mongodb://localhost:27017"
+    # Database name for ERE collections.
+    database: "ere_prototype"
+    # Collection names (customizable to avoid conflicts with other apps).
+    entities_collection: "entities"
+    clusters_collection: "clusters"
+
+  # PostgreSQL + pgvector configuration (used when backend = "postgres").
+  # Requires PostgreSQL 15+ with the pgvector extension installed.
+  postgres:
+    host: "localhost"
+    port: 5432
+    database: "ere_prototype"
+    user: "ere"
+    password: ""
+    # Vector embedding dimension for pgvector similarity search.
+    # Must match the output dimension of your embedding model.
+    # Common values: 384 (MiniLM), 768 (BERT), 1536 (OpenAI ada-002).
+    vector_dimension: 384
+    db_schema: "public"
+
+# ─── Logging ────────────────────────────────────────────────────────────────
+# Controls log output verbosity and traffic visibility.
+logging:
+  # Log level: DEBUG, INFO, WARNING, ERROR.
+  # DEBUG: Full JSON payloads of every message (verbose, for development).
+  # INFO: Structured traffic summaries + operational messages (recommended).
+  # WARNING: Only errors and warnings.
+  level: "INFO"
+  # Python logging format string.
+  format: "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+  # Traffic logging: display structured incoming/outgoing message summaries.
+  # When true, every request and response is logged with colour-coded formatting
+  # showing the entity triad, candidates, scores, and processing time.
+  # Essential when using this ERE as a testing platform for the ERS.
+  traffic_log_payloads: true
+  # Maximum characters of entity content to display in traffic logs.
+  # Longer content is truncated with a "[N more chars]" indicator.
+  # Set to 0 to suppress content display entirely.
+  traffic_log_max_content_length: 500
+
+# ─── Operational Limits ─────────────────────────────────────────────────────
+# Safety limits to protect the service from abuse or misconfiguration.
+limits:
+  # Maximum entity content size in bytes.
+  # Requests with content exceeding this limit are rejected with an error.
+  # Default: 1 MB. Adjust based on expected entity data sizes.
+  max_content_size: 1048576  # 1 MB
+  # Request processing timeout in seconds.
+  # If resolution takes longer than this, the request may be abandoned.
+  processing_timeout: 30

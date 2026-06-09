@@ -1,0 +1,86 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# ERE Prototype Configuration — Docker / Redis Profile
+# ─────────────────────────────────────────────────────────────────────────────
+# This configuration is used when running with Docker Compose and the Redis
+# profile. It differs from the default config in one key way:
+#
+#   messaging.redis.host = "redis"
+#
+# In Docker Compose, services communicate via their service names as hostnames.
+# The ERE container resolves "redis" to the Redis container's IP on the shared
+# bridge network (ere-network).
+#
+# Usage:
+#   docker compose --profile redis up
+#   docker compose -f docker-compose.yml -f docker-compose.redis.yml up
+#
+# This file is mounted read-only into the container at /app/config/.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ─── Service Identity ────────────────────────────────────────────────────────
+service:
+  name: "ere-prototype"
+  version: "0.1.0"
+  # Entity types this ERE instance can resolve.
+  # Requests for types not in this list receive an EREErrorResponse.
+  supported_entity_types:
+    - "http://www.w3.org/ns/org#Organization"
+    - "http://xmlns.com/foaf/0.1/Person"
+
+# ─── Messaging / Transport ──────────────────────────────────────────────────
+messaging:
+  # Use Redis as the message broker (production mode).
+  backend: "redis"
+  redis:
+    # "redis" is the Docker Compose service name — resolved via Docker DNS.
+    # Change this to an IP/hostname if connecting to an external Redis.
+    host: "redis"
+    port: 6379
+    db: 0
+    password: "changeme"
+    # Channel names must match what the ERS publishes/consumes.
+    request_channel: "ere:requests"
+    response_channel: "ere:responses"
+  # Seconds to wait on BLPOP before re-checking the shutdown flag.
+  poll_timeout: 5
+
+# ─── Clustering / Resolution ────────────────────────────────────────────────
+clustering:
+  # Minimum similarity score to assign an entity to an existing cluster.
+  similarity_threshold: 0.75
+  # Minimum confidence to include a cluster in the candidate list.
+  confidence_threshold: 0.5
+  # Maximum number of candidate clusters returned per response.
+  max_candidates: 5
+  # Similarity algorithm: "cosine", "jaccard", or "levenshtein".
+  similarity_algorithm: "cosine"
+
+# ─── Storage ────────────────────────────────────────────────────────────────
+storage:
+  # Use MongoDB in Docker so the ERE container can connect to the
+  # service-name hostname exposed by Compose.
+  backend: "mongodb"
+  mongodb:
+    uri: "mongodb://mongodb:27017"
+    database: "ere_prototype"
+    entities_collection: "entities"
+    clusters_collection: "clusters"
+
+# ─── Logging ────────────────────────────────────────────────────────────────
+logging:
+  # Log level: DEBUG, INFO, WARNING, ERROR.
+  # Set to DEBUG to see full JSON payloads of every message.
+  level: "INFO"
+  format: "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+  # Traffic logging: display structured incoming/outgoing message summaries.
+  # Essential when using this ERE as a testing platform for the ERS.
+  traffic_log_payloads: true
+  # Truncate entity content in traffic logs to avoid flooding the console.
+  traffic_log_max_content_length: 500
+
+# ─── Operational Limits ─────────────────────────────────────────────────────
+limits:
+  # Maximum entity content size in bytes. Larger payloads are rejected.
+  max_content_size: 1048576  # 1 MB
+  # Processing timeout in seconds (per request).
+  processing_timeout: 25

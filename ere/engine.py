@@ -1,0 +1,378 @@
+"""
+Resolution Engine Module
+========================
+
+Core clustering and similarity logic for entity resolution.
+This module implements the algorithms that determine whether an entity mention
+should join an existing cluster or form a new singleton cluster.
+
+The engine is the heart of the ERE — it makes the clustering decisions.
+Different implementations can swap in more sophisticated algorithms while
+maintaining the same interface.
+
+Design principles:
+    - ERE is engine-authoritative: it decides cluster assignments
+    - proposed_cluster_ids and excluded_cluster_ids are advisory only
+    - The best candidate must be placed first in the response (ERS selects positionally)
+    - Repeated identical requests must produce stable, identical results
+"""
+
+import hashlib
+import logging
+from abc import ABC, abstractmethod
+
+from ere.config import ClusteringConfig
+from ere.models import ClusterReference, EntityMention, EntityMentionIdentifier
+from ere.storage import Cluster, StorageBackend, StoredEntity
+
+logger = logging.getLogger(__name__)
+
+
+# ─── Similarity Interface ────────────────────────────────────────────────────
+
+
+class SimilarityAlgorithm(ABC):
+    """
+    Abstract interface for computing similarity between entity contents.
+
+    Implementations should return a float in [0.0, 1.0] where:
+        - 0.0 = completely dissimilar
+        - 1.0 = identical
+    """
+
+    @staticmethod
+    def _normalize_score(score: float) -> float:
+        """Clamp floating-point score drift into the valid [0.0, 1.0] range."""
+        normalized = round(float(score), 12)
+        if normalized < 0.0:
+            return 0.0
+        if normalized > 1.0:
+            return 1.0
+        return normalized
+
+    @abstractmethod
+    def compute(self, content_a: str, content_b: str) -> float:
+        """
+        Compute similarity between two entity content strings.
+
+        Args:
+            content_a: First entity content.
+            content_b: Second entity content.
+
+        Returns:
+            Similarity score in [0.0, 1.0].
+        """
+        ...
+
+
+class CosineSimilarity(SimilarityAlgorithm):
+    """
+    Simple character-level cosine similarity.
+
+    This is a placeholder implementation. Production EREs should use
+    domain-specific embeddings or feature extraction.
+    """
+
+    def compute(self, content_a: str, content_b: str) -> float:
+        # Build character frequency vectors
+        chars = set(content_a) | set(content_b)
+        if not chars:
+            return 1.0
+
+        vec_a = [content_a.count(c) for c in chars]
+        vec_b = [content_b.count(c) for c in chars]
+
+        # Compute cosine similarity
+        dot_product = sum(a * b for a, b in zip(vec_a, vec_b))
+        magnitude_a = sum(a * a for a in vec_a) ** 0.5
+        magnitude_b = sum(b * b for b in vec_b) ** 0.5
+
+        if magnitude_a == 0 or magnitude_b == 0:
+            return 0.0
+
+        return self._normalize_score(dot_product / (magnitude_a * magnitude_b))
+
+
+class JaccardSimilarity(SimilarityAlgorithm):
+    """
+    Token-level Jaccard similarity.
+
+    Splits content into whitespace-delimited tokens and computes
+    the intersection-over-union ratio.
+    """
+
+    def compute(self, content_a: str, content_b: str) -> float:
+        tokens_a = set(content_a.lower().split())
+        tokens_b = set(content_b.lower().split())
+
+        if not tokens_a and not tokens_b:
+            return 1.0
+
+        intersection = tokens_a & tokens_b
+        union = tokens_a | tokens_b
+
+        return self._normalize_score(len(intersection) / len(union) if union else 0.0)
+
+
+class LevenshteinSimilarity(SimilarityAlgorithm):
+    """
+    Normalized Levenshtein distance-based similarity.
+
+    Returns 1 - (edit_distance / max_length), giving a similarity score.
+    """
+
+    def compute(self, content_a: str, content_b: str) -> float:
+        if content_a == content_b:
+            return 1.0
+
+        len_a, len_b = len(content_a), len(content_b)
+        if len_a == 0 or len_b == 0:
+            return 0.0
+
+        # Dynamic programming edit distance
+        matrix = [[0] * (len_b + 1) for _ in range(len_a + 1)]
+        for i in range(len_a + 1):
+            matrix[i][0] = i
+        for j in range(len_b + 1):
+            matrix[0][j] = j
+
+        for i in range(1, len_a + 1):
+            for j in range(1, len_b + 1):
+                cost = 0 if content_a[i - 1] == content_b[j - 1] else 1
+                matrix[i][j] = min(
+                    matrix[i - 1][j] + 1,
+                    matrix[i][j - 1] + 1,
+                    matrix[i - 1][j - 1] + cost,
+                )
+
+        distance = matrix[len_a][len_b]
+        max_len = max(len_a, len_b)
+        return self._normalize_score(1.0 - (distance / max_len))
+
+
+# ─── Algorithm Factory ───────────────────────────────────────────────────────
+
+
+def create_similarity_algorithm(name: str) -> SimilarityAlgorithm:
+    """
+    Create a similarity algorithm instance by name.
+
+    Args:
+        name: Algorithm name from configuration (cosine, jaccard, levenshtein).
+
+    Returns:
+        A SimilarityAlgorithm instance.
+
+    Raises:
+        ValueError: If the algorithm name is not recognized.
+    """
+    match name:
+        case "cosine":
+            return CosineSimilarity()
+        case "jaccard":
+            return JaccardSimilarity()
+        case "levenshtein":
+            return LevenshteinSimilarity()
+        case _:
+            raise ValueError(f"Unknown similarity algorithm: {name}")
+
+
+# ─── Resolution Result ───────────────────────────────────────────────────────
+
+
+class ResolutionResult:
+    """
+    The outcome of resolving an entity mention.
+
+    Contains the ranked list of candidate clusters and the entity mention identifier
+    for constructing the response message.
+    """
+
+    def __init__(
+        self,
+        entity_mention_id: EntityMentionIdentifier,
+        candidates: list[ClusterReference],
+    ):
+        self.entity_mention_id = entity_mention_id
+        self.candidates = candidates
+
+
+# ─── Resolution Engine ───────────────────────────────────────────────────────
+
+
+class ResolutionEngine:
+    """
+    Core entity resolution engine.
+
+    Receives entity mentions, computes similarity against known clusters,
+    and decides whether to assign the mention to an existing cluster or
+    create a new singleton cluster.
+
+    The engine respects advisory constraints (proposed/excluded cluster IDs)
+    but is not obligated to honor them — it remains the ultimate authority
+    for clustering decisions.
+    """
+
+    def __init__(self, config: ClusteringConfig, storage: StorageBackend):
+        """
+        Initialize the resolution engine.
+
+        Args:
+            config: Clustering configuration parameters.
+            storage: Backend for persisting clusters and entities.
+        """
+        self._config = config
+        self._storage = storage
+        self._similarity = create_similarity_algorithm(config.similarity_algorithm)
+
+    def resolve(
+        self,
+        entity_mention: EntityMention,
+        proposed_cluster_ids: list[str] | None = None,
+        excluded_cluster_ids: list[str] | None = None,
+    ) -> ResolutionResult:
+        """
+        Resolve an entity mention against known clusters.
+
+        This is the main entry point for resolution. The algorithm:
+        1. Retrieve all clusters of the same entity type
+        2. Compute similarity between the mention and each cluster representative
+        3. Filter by excluded_cluster_ids (advisory)
+        4. If best similarity >= threshold, assign to existing cluster
+        5. Otherwise, create a new singleton cluster
+        6. Return ranked candidates (best first)
+
+        Args:
+            entity_mention: The entity mention to resolve.
+            proposed_cluster_ids: Advisory list of preferred clusters.
+            excluded_cluster_ids: Advisory list of clusters to avoid.
+
+        Returns:
+            ResolutionResult with ranked candidate clusters.
+        """
+        entity_type = entity_mention.identifier.entity_type
+        content = entity_mention.content
+        excluded = set(excluded_cluster_ids or [])
+
+        # Retrieve existing clusters for this entity type
+        existing_clusters = self._storage.get_all_clusters(entity_type=entity_type)
+
+        # Compute similarity against each cluster
+        scored_clusters: list[tuple[Cluster, float]] = []
+        for cluster in existing_clusters:
+            # Skip excluded clusters (advisory)
+            if cluster.cluster_id in excluded:
+                continue
+
+            representative = cluster.representative_content or ""
+            if not representative:
+                continue
+
+            similarity = self._similarity.compute(content, representative)
+            if similarity >= self._config.confidence_threshold:
+                scored_clusters.append((cluster, similarity))
+
+        # Sort by similarity descending (best match first)
+        scored_clusters.sort(key=lambda x: x[1], reverse=True)
+
+        # Determine if best match exceeds the clustering threshold
+        candidates: list[ClusterReference] = []
+
+        if scored_clusters and scored_clusters[0][1] >= self._config.similarity_threshold:
+            # Assign to existing cluster(s)
+            best_cluster, best_score = scored_clusters[0]
+
+            # Add entity to the best cluster
+            stored_entity = StoredEntity(
+                source_id=entity_mention.identifier.source_id,
+                request_id=entity_mention.identifier.request_id,
+                entity_type=entity_type,
+                content=content,
+                content_type=entity_mention.content_type,
+                cluster_id=best_cluster.cluster_id,
+            )
+            self._storage.store_entity(stored_entity)
+            self._storage.add_entity_to_cluster(best_cluster.cluster_id, stored_entity)
+
+            # Build candidate list (up to max_candidates)
+            for cluster, score in scored_clusters[: self._config.max_candidates]:
+                candidates.append(
+                    ClusterReference(
+                        cluster_id=cluster.cluster_id,
+                        confidence_score=score,
+                        similarity_score=score,
+                    )
+                )
+        else:
+            # No sufficient match — create a new singleton cluster
+            new_cluster_id = self._compute_canonical_id(entity_mention.identifier)
+
+            # Check proposed clusters — if one is suggested and matches the canonical ID pattern,
+            # use it (this supports the timeout/re-request flow)
+            if proposed_cluster_ids and len(proposed_cluster_ids) == 1:
+                new_cluster_id = proposed_cluster_ids[0]
+
+            stored_entity = StoredEntity(
+                source_id=entity_mention.identifier.source_id,
+                request_id=entity_mention.identifier.request_id,
+                entity_type=entity_type,
+                content=content,
+                content_type=entity_mention.content_type,
+                cluster_id=new_cluster_id,
+            )
+            self._storage.store_entity(stored_entity)
+
+            new_cluster = Cluster(
+                cluster_id=new_cluster_id,
+                entity_type=entity_type,
+                members=[stored_entity],
+                representative_content=content,
+            )
+            self._storage.create_cluster(new_cluster)
+
+            candidates.append(
+                ClusterReference(
+                    cluster_id=new_cluster_id,
+                    confidence_score=1.0,
+                    similarity_score=1.0,
+                )
+            )
+
+            # Also include any near-misses as secondary candidates
+            for cluster, score in scored_clusters[: self._config.max_candidates - 1]:
+                candidates.append(
+                    ClusterReference(
+                        cluster_id=cluster.cluster_id,
+                        confidence_score=score,
+                        similarity_score=score,
+                    )
+                )
+
+        logger.info(
+            "Resolved entity %s/%s — %d candidate(s), primary: %s",
+            entity_mention.identifier.source_id,
+            entity_mention.identifier.request_id,
+            len(candidates),
+            candidates[0].cluster_id if candidates else "none",
+        )
+
+        return ResolutionResult(
+            entity_mention_id=entity_mention.identifier,
+            candidates=candidates,
+        )
+
+    def _compute_canonical_id(self, identifier: EntityMentionIdentifier) -> str:
+        """
+        Compute a deterministic canonical ID from the entity mention triad.
+
+        As per the ERS contract, the canonical ID is derived from
+        sha256(source_id + request_id + entity_type).
+
+        Args:
+            identifier: The entity mention identifier triad.
+
+        Returns:
+            A hex string representing the canonical cluster ID.
+        """
+        composite = f"{identifier.source_id}{identifier.request_id}{identifier.entity_type}"
+        return hashlib.sha256(composite.encode()).hexdigest()

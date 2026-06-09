@@ -1,0 +1,167 @@
+"""
+Main Entry Point
+================
+
+Starts the ERE service consumer loop.
+Loads configuration, initializes all components, and begins consuming
+resolution requests from the messaging channel.
+
+Usage:
+    python -m ere.main
+    python -m ere.main --config path/to/config.yaml
+
+The service runs indefinitely, processing requests as they arrive.
+Use Ctrl+C (SIGINT) for graceful shutdown.
+"""
+
+import argparse
+import logging
+import os
+import signal
+from pathlib import Path
+
+from ere.config import load_config
+from ere.engine import ResolutionEngine
+from ere.messaging import create_broker
+from ere.service import EREService
+from ere.storage import create_storage
+
+# ─── ANSI Colours for Banner ─────────────────────────────────────────────────
+
+CYAN = "\033[1;36m"
+GREEN = "\033[1;32m"
+YELLOW = "\033[1;33m"
+DIM = "\033[2m"
+RESET = "\033[0m"
+
+# ─── Globals for signal handling ─────────────────────────────────────────────
+
+_running = True
+
+
+def _signal_handler(signum, frame):
+    """Handle shutdown signals gracefully."""
+    global _running
+    _running = False
+    logging.getLogger(__name__).info("Shutdown signal received, stopping...")
+
+
+def _print_banner(config) -> None:
+    """Print a startup banner with service configuration summary."""
+    banner = f"""
+{CYAN}╔══════════════════════════════════════════════════════════════════════╗
+║                                                                      ║
+║   ███████╗██████╗ ███████╗                                           ║
+║   ██╔════╝██╔══██╗██╔════╝                                           ║
+║   █████╗  ██████╔╝█████╗                                             ║
+║   ██╔══╝  ██╔══██╗██╔══╝                                             ║
+║   ███████╗██║  ██║███████╗                                           ║
+║   ╚══════╝╚═╝  ╚═╝╚══════╝                                           ║
+║                                                                      ║
+║   Entity Resolution Engine — Prototype Template                      ║
+║                                                                      ║
+╚══════════════════════════════════════════════════════════════════════╝{RESET}
+
+{GREEN}  Service:{RESET}     {config.service.name} v{config.service.version}
+{GREEN}  Messaging:{RESET}   {config.messaging.backend}"""
+
+    if config.messaging.backend == "redis":
+        banner += f" → {config.messaging.redis.host}:{config.messaging.redis.port}/{config.messaging.redis.db}"
+
+    banner += f"""
+{GREEN}  Storage:{RESET}     {config.storage.backend}
+{GREEN}  Algorithm:{RESET}   {config.clustering.similarity_algorithm} (threshold: {config.clustering.similarity_threshold})
+{GREEN}  Candidates:{RESET}  max {config.clustering.max_candidates}
+{GREEN}  Log level:{RESET}   {config.logging.level}
+{GREEN}  Traffic log:{RESET} {"enabled" if config.logging.traffic_log_payloads else "disabled"}
+
+{YELLOW}  Entity types:{RESET}"""
+
+    for et in config.service.supported_entity_types:
+        banner += f"\n    • {et}"
+
+    if config.messaging.backend == "redis":
+        banner += f"""
+
+{DIM}  Channels:{RESET}
+    {DIM}requests  → {config.messaging.redis.request_channel}{RESET}
+    {DIM}responses ← {config.messaging.redis.response_channel}{RESET}"""
+
+    banner += f"\n\n{DIM}  Press Ctrl+C to stop.{RESET}\n"
+
+    print(banner)
+
+
+# ─── Main ────────────────────────────────────────────────────────────────────
+
+
+def main() -> None:
+    """
+    Main entry point for the ERE service.
+
+    Parses command-line arguments, loads configuration, initializes components,
+    and enters the consumer loop.
+    """
+    # Parse arguments
+    parser = argparse.ArgumentParser(description="ERE Prototype Service")
+    parser.add_argument(
+        "--config",
+        type=str,
+        default=os.getenv("ERE_CONFIG", "config/ere_config.yaml"),
+        help="Path to YAML configuration file (default: config/ere_config.yaml or ERE_CONFIG)",
+    )
+    args = parser.parse_args()
+
+    # Load configuration
+    config_path = Path(args.config)
+    config = load_config(config_path)
+
+    # Configure logging
+    logging.basicConfig(level=config.logging.level, format=config.logging.format)
+    logger = logging.getLogger(__name__)
+
+    # Print startup banner
+    _print_banner(config)
+
+    logger.info(
+        "Starting %s v%s",
+        config.service.name,
+        config.service.version,
+    )
+    logger.info("Supported entity types: %s", config.service.supported_entity_types)
+    logger.info("Messaging backend: %s", config.messaging.backend)
+    logger.info("Storage backend: %s", config.storage.backend)
+    logger.info("Similarity algorithm: %s", config.clustering.similarity_algorithm)
+    logger.info(
+        "Traffic logging: %s (max content: %d chars)",
+        "enabled" if config.logging.traffic_log_payloads else "disabled",
+        config.logging.traffic_log_max_content_length,
+    )
+
+    # Initialize components
+    storage = create_storage(config.storage)
+    broker = create_broker(config.messaging)
+    engine = ResolutionEngine(config=config.clustering, storage=storage)
+    service = EREService(config=config, engine=engine, broker=broker, storage=storage)
+
+    # Register signal handlers for graceful shutdown
+    signal.signal(signal.SIGINT, _signal_handler)
+    signal.signal(signal.SIGTERM, _signal_handler)
+
+    # Consumer loop
+    logger.info("Entering consumer loop — waiting for requests...")
+
+    try:
+        while _running:
+            request = broker.consume_request()
+            if request is not None:
+                service.process_request(request)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        broker.close()
+        logger.info("ERE service stopped.")
+
+
+if __name__ == "__main__":
+    main()

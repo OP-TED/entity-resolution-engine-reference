@@ -1,0 +1,49 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# ERE Prototype — Docker Build Context Exclusions
+# ─────────────────────────────────────────────────────────────────────────────
+# Files and directories listed here are excluded from the Docker build context.
+# This reduces build time and image size by preventing unnecessary files from
+# being sent to the Docker daemon.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Version control (not needed in the image)
+.git
+.gitignore
+
+# Python build artifacts and caches
+__pycache__
+*.py[cod]
+*$py.class
+*.egg-info
+dist/
+build/
+
+# Virtual environments (we build a fresh one in the Dockerfile)
+.venv/
+venv/
+
+# Testing (tests are not shipped in the production image)
+.pytest_cache/
+htmlcov/
+.coverage
+tests/
+
+# IDE configuration
+.idea/
+.vscode/
+*.swp
+
+# Linter caches
+.ruff_cache/
+
+# OS-specific files
+.DS_Store
+Thumbs.db
+
+# Docker files themselves (avoid recursive context issues)
+.dockerignore
+Dockerfile
+docker-compose*.yml
+
+# Environment files (may contain secrets)
+.env
