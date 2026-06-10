@@ -169,8 +169,14 @@ property_extraction:
   "http://www.w3.org/ns/org#Organization":
     - name: "legal_name"
       xpath: "org:Organization/epo:hasLegalName"
-      weight: 3.0
-      filter: ["trim", "lowercase"]
+      weight: 5.0
+      filter: ["trim", "uppercase", "strip_company_suffixes"]
+
+    - name: "legal_identifier"
+      xpath: "org:Organization/epo:hasLegalIdentifier"
+      weight: 4.0
+      filter: ["trim", "uppercase", "strip_dots"]
+
     - name: "buyer_legal_type"
       xpath: "org:Organization/epo:hasBuyerLegalType"
       weight: 1.0

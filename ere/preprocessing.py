@@ -12,12 +12,14 @@ Supported Filters:
     - trim:       Remove all leading/trailing Unicode whitespace.
     - remove_special_characters: NFKD normalize, discard non-ASCII,
       then remove non-alphanumeric non-whitespace characters.
-    - remove_company_suffixes: Remove common company legal form suffixes
-      (NV, N.V., SaRL, GmbH, Ltd, Inc, etc.)
+    - remove_company_suffixes → strip_company_suffixes: Remove common company
+      legal form suffixes (NV, N.V., SaRL, GmbH, Ltd, Inc, etc.)
     - strip_telephone_chars: Normalize phone numbers (replace leading 00
       with +, remove spaces/punctuation/hyphens).
     - numeric: Keep only digit characters as a single string.
     - strip_dots: Remove all dot/period characters from the content.
+    - strip_spaces: Remove all space characters from the content.
+    - alphanumeric: Keep only characters in [a-zA-Z0-9], remove everything else.
 
 Usage:
     from ere.preprocessing import PreprocessingFilter
@@ -25,7 +27,7 @@ Usage:
     result = PreprocessingFilter.apply("  Hello World!  ", "trim")
     # "Hello World!"
 
-    result = PreprocessingFilter.apply("ACME Corporation N.V.", "remove_company_suffixes")
+    result = PreprocessingFilter.apply("ACME Corporation N.V.", "strip_company_suffixes")
     # "ACME Corporation"
 
     result = PreprocessingFilter.apply("0031 20 555-1234", "strip_telephone_chars")
@@ -36,6 +38,12 @@ Usage:
 
     result = PreprocessingFilter.apply("N.V. Corp.", "strip_dots")
     # "NV Corp"
+
+    result = PreprocessingFilter.apply("Hello World", "strip_spaces")
+    # "HelloWorld"
+
+    result = PreprocessingFilter.apply("ABC-123 (test)", "alphanumeric")
+    # "ABC123test"
 """
 
 import logging
@@ -144,7 +152,7 @@ class PreprocessingFilter:
     )
 
     @staticmethod
-    def remove_company_suffixes(value: str) -> str:
+    def strip_company_suffixes(value: str) -> str:
         """Remove common company legal form suffixes from the end of the string.
 
         Handles suffixes like NV, N.V., GmbH, Ltd., SaRL, S.A., Inc., etc.
@@ -167,6 +175,30 @@ class PreprocessingFilter:
                 break
             result = cleaned
         return result
+
+    @staticmethod
+    def strip_spaces(value: str) -> str:
+        """Remove all space/whitespace characters from the content.
+
+        Args:
+            value: Input string.
+
+        Returns:
+            The string with all whitespace characters removed.
+        """
+        return re.sub(r"\s", "", value)
+
+    @staticmethod
+    def alphanumeric(value: str) -> str:
+        """Keep only alphanumeric characters [a-zA-Z0-9], remove everything else.
+
+        Args:
+            value: Input string.
+
+        Returns:
+            String containing only letters and digits.
+        """
+        return re.sub(r"[^a-zA-Z0-9]", "", value)
 
     @staticmethod
     def strip_telephone_chars(value: str) -> str:
@@ -241,19 +273,24 @@ class PreprocessingFilter:
                 result = PreprocessingFilter.trim(value)
             case "remove_special_characters":
                 result = PreprocessingFilter.remove_special_characters(value)
-            case "remove_company_suffixes":
-                result = PreprocessingFilter.remove_company_suffixes(value)
+            case "strip_company_suffixes":
+                result = PreprocessingFilter.strip_company_suffixes(value)
             case "strip_telephone_chars":
                 result = PreprocessingFilter.strip_telephone_chars(value)
             case "numeric":
                 result = PreprocessingFilter.numeric(value)
             case "strip_dots":
                 result = PreprocessingFilter.strip_dots(value)
+            case "strip_spaces":
+                result = PreprocessingFilter.strip_spaces(value)
+            case "alphanumeric":
+                result = PreprocessingFilter.alphanumeric(value)
             case _:
                 raise ValueError(
                     f"Unknown filter: '{filter_name}'. "
                     f"Valid filters: uppercase, lowercase, trim, remove_special_characters, "
-                    f"remove_company_suffixes, strip_telephone_chars, numeric, strip_dots"
+                    f"strip_company_suffixes, strip_telephone_chars, numeric, strip_dots, "
+                    f"strip_spaces, alphanumeric"
                 )
         logger.info("preprocessing-apply filter=%s in_len=%d out_len=%d", filter_name, len(value), len(result))
         return result

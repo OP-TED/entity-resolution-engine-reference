@@ -42,10 +42,11 @@ class TestPropertyDefinition:
         assert prop.filters == ["lowercase"]
 
     def test_all_valid_filters(self):
-        """All eight valid filter values are accepted."""
+        """All ten valid filter values are accepted."""
         for filter_name in (
             "uppercase", "lowercase", "trim", "remove_special_characters",
-            "remove_company_suffixes", "strip_telephone_chars", "numeric", "strip_dots",
+            "strip_company_suffixes", "strip_telephone_chars", "numeric",
+            "strip_dots", "strip_spaces", "alphanumeric",
         ):
             prop = PropertyDefinition(
                 name="test",
@@ -388,8 +389,9 @@ property_extraction:
         entity_types = config.property_extraction.entity_types
         assert "http://www.w3.org/ns/org#Organization" in entity_types
         props = entity_types["http://www.w3.org/ns/org#Organization"]
-        assert len(props) == 4
+        assert len(props) == 5
         assert props[0].name == "legal_name"
-        assert props[1].name == "buyer_legal_type"
-        assert props[2].name == "main_activity"
-        assert props[3].name == "identifier"
+        assert props[1].name == "legal_identifier"
+        assert props[2].name == "buyer_legal_type"
+        assert props[3].name == "main_activity"
+        assert props[4].name == "identifier"
