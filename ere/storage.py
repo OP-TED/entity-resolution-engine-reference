@@ -75,21 +75,42 @@ class StoredEntity:
 
 
 @dataclass
+class ClusterMember:
+    """A reference to an entity mention within a cluster, with scores.
+
+    Stores the identity triad plus the similarity and confidence scores
+    computed against the cluster's representative entity at join time.
+    """
+
+    source_id: str
+    request_id: str
+    entity_type: str
+    similarity_score: float = 1.0
+    confidence_score: float = 1.0
+
+
+@dataclass
 class Cluster:
     """
     A cluster of equivalent entity mentions.
 
     Each cluster has a unique ID and contains references to all entity mentions
     that have been determined to refer to the same real-world entity.
+
+    The representative_content holds the TTL of the most representative entity
+    (the first entity that created the cluster). The representative entity's
+    embedding (stored in the entities collection) is used for similarity
+    comparison against new incoming entities.
     """
 
     cluster_id: str
     entity_type: str
-    members: list[StoredEntity] = field(default_factory=list)
-    # Representative content used for similarity comparisons against new mentions
+    members: list[ClusterMember] = field(default_factory=list)
+    # TTL content of the most representative entity (the cluster founder)
     representative_content: Optional[str] = None
-    # Optional embedding vector for the representative content
-    embedding: Optional[list[float]] = None
+    # Source/request ID of the representative entity (for embedding lookup)
+    representative_source_id: Optional[str] = None
+    representative_request_id: Optional[str] = None
 
 
 # ─── Storage Interface ───────────────────────────────────────────────────────
@@ -243,17 +264,23 @@ class InMemoryStorage(StorageBackend):
         cluster = self._clusters.get(cluster_id)
         if cluster is None:
             raise ValueError(f"Cluster not found: {cluster_id}")
-        cluster.members.append(entity)
+        # Add as a ClusterMember reference (scores are set by the engine)
+        member = ClusterMember(
+            source_id=entity.source_id,
+            request_id=entity.request_id,
+            entity_type=entity.entity_type,
+        )
+        cluster.members.append(member)
         entity.cluster_id = cluster_id
-        cluster.representative_content = entity.content
         logger.info("storage-add_entity_to_cluster cluster=%.20s members=%d", cluster_id, len(cluster.members))
 
     def store_cluster_embedding(self, cluster_id: str, embedding: list[float]) -> None:
         cluster = self._clusters.get(cluster_id)
         if cluster is None:
             raise ValueError(f"Cluster not found: {cluster_id}")
-        cluster.embedding = embedding
-        logger.info("storage-store_cluster_embedding cluster=%.20s dim=%d", cluster_id, len(embedding))
+        # Embeddings are stored on entities, not clusters. This is kept for
+        # interface compatibility but is effectively a no-op for the cluster document.
+        logger.info("storage-store_cluster_embedding cluster=%.20s (no-op, stored on entity)", cluster_id)
 
     def clear_all(self) -> None:
         self._entities.clear()

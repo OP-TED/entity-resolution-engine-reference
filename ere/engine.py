@@ -51,7 +51,7 @@ from typing import TYPE_CHECKING
 
 from ere.config import ClusteringConfig
 from ere.models import ClusterReference, EntityMention, EntityMentionIdentifier
-from ere.storage import Cluster, StorageBackend, StoredEntity
+from ere.storage import Cluster, ClusterMember, StorageBackend, StoredEntity
 
 if TYPE_CHECKING:
     from ere.embedder import HuggingFaceEmbedder
@@ -340,18 +340,29 @@ class ResolutionEngine:
         existing_clusters = self._storage.get_all_clusters(entity_type=entity_type)
 
         # Compute similarity against each cluster.
-        # Strategy: If both the incoming entity and the cluster have embeddings,
-        # use vector cosine similarity (semantic). Otherwise fall back to text-based
-        # similarity on the raw content strings.
+        # Strategy: If both the incoming entity and the cluster's representative have
+        # embeddings, use vector cosine similarity (semantic). Otherwise fall back to
+        # text-based similarity on the raw content strings.
         scored_clusters: list[tuple[Cluster, float]] = []
         for cluster in existing_clusters:
             # Skip excluded clusters (advisory)
             if cluster.cluster_id in excluded:
                 continue
 
+            # Get the representative entity's embedding for vector comparison
+            rep_embedding = None
+            if cluster.representative_source_id and cluster.representative_request_id:
+                rep_entity = self._storage.get_entity(
+                    cluster.representative_source_id,
+                    cluster.representative_request_id,
+                    cluster.entity_type,
+                )
+                if rep_entity:
+                    rep_embedding = rep_entity.embedding
+
             # Prefer vector similarity when both embeddings are available
-            if embedding and cluster.embedding:
-                similarity = self._vector_cosine(embedding, cluster.embedding)
+            if embedding and rep_embedding:
+                similarity = self._vector_cosine(embedding, rep_embedding)
             else:
                 # Fallback: text-based similarity on raw content
                 representative = cluster.representative_content or ""
@@ -393,10 +404,16 @@ class ResolutionEngine:
                 embedding=embedding,
             )
             self._storage.store_entity(stored_entity)
-            self._storage.add_entity_to_cluster(best_cluster.cluster_id, stored_entity)
 
-            if embedding:
-                self._storage.store_cluster_embedding(best_cluster.cluster_id, embedding)
+            # Add member with scores against the representative
+            member = ClusterMember(
+                source_id=entity_mention.identifier.source_id,
+                request_id=entity_mention.identifier.request_id,
+                entity_type=entity_type,
+                similarity_score=best_score,
+                confidence_score=best_score,
+            )
+            best_cluster.members.append(member)
 
             # Build candidate list (up to max_candidates)
             for cluster, score in scored_clusters[: self._config.max_candidates]:
@@ -429,17 +446,24 @@ class ResolutionEngine:
             )
             self._storage.store_entity(stored_entity)
 
+            # The founding entity is the representative (score 1.0 against itself)
+            founder_member = ClusterMember(
+                source_id=entity_mention.identifier.source_id,
+                request_id=entity_mention.identifier.request_id,
+                entity_type=entity_type,
+                similarity_score=1.0,
+                confidence_score=1.0,
+            )
+
             new_cluster = Cluster(
                 cluster_id=new_cluster_id,
                 entity_type=entity_type,
-                members=[stored_entity],
+                members=[founder_member],
                 representative_content=content,
-                embedding=embedding,
+                representative_source_id=entity_mention.identifier.source_id,
+                representative_request_id=entity_mention.identifier.request_id,
             )
             self._storage.create_cluster(new_cluster)
-
-            if embedding:
-                self._storage.store_cluster_embedding(new_cluster_id, embedding)
 
             candidates.append(
                 ClusterReference(

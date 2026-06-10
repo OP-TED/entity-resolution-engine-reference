@@ -170,8 +170,10 @@ class TestTTLContentUsesPipeline:
         # The stored entity should have an embedding (from pipeline)
         cluster = storage.get_cluster(cluster_id)
         assert cluster is not None
-        assert cluster.embedding is not None
-        assert len(cluster.embedding) > 0
+        entity = storage.get_entity(cluster.representative_source_id, cluster.representative_request_id, cluster.entity_type)
+        assert entity is not None
+        assert entity.embedding is not None
+        assert len(entity.embedding) > 0
 
     def test_ttl_content_embedding_differs_from_full_content(
         self,
@@ -219,7 +221,8 @@ class TestNonTTLContentUsesExistingBehavior:
         assert cluster is not None
         # Embedding should match what the embedder produces for full content
         expected_embedding = embedder.embed(plain_content)
-        assert cluster.embedding == expected_embedding
+        rep_entity = storage.get_entity(cluster.representative_source_id, cluster.representative_request_id, cluster.entity_type)
+        assert rep_entity.embedding == expected_embedding
 
     def test_json_ld_content_uses_full_content_embedding(
         self,
@@ -280,7 +283,8 @@ class TestFallbackBehavior:
         assert cluster is not None
         # Embedding should be the full-content embedding
         expected = embedder.embed(SAMPLE_ORG_NO_PROPS_TTL)
-        assert cluster.embedding == expected
+        rep_entity = storage.get_entity(cluster.representative_source_id, cluster.representative_request_id, cluster.entity_type)
+        assert rep_entity.embedding == expected
 
     def test_no_pipeline_for_entity_type_uses_full_embedding(
         self,
@@ -309,7 +313,8 @@ class TestFallbackBehavior:
         assert cluster is not None
         # Should use full-content embedding (no pipeline for Person type)
         expected = embedder.embed(person_ttl)
-        assert cluster.embedding == expected
+        rep_entity = storage.get_entity(cluster.representative_source_id, cluster.representative_request_id, cluster.entity_type)
+        assert rep_entity.embedding == expected
 
     def test_no_embedder_no_pipeline_no_crash(
         self,
@@ -329,7 +334,7 @@ class TestFallbackBehavior:
 
 
 class TestCompositeVectorStorage:
-    """Verify the pipeline embedding is stored as entity and cluster embedding."""
+    """Verify the pipeline embedding is stored on the entity."""
 
     def test_entity_gets_pipeline_embedding(
         self,
@@ -358,5 +363,9 @@ class TestCompositeVectorStorage:
 
         cluster = storage.get_cluster(result.candidates[0].cluster_id)
         assert cluster is not None
-        assert cluster.embedding is not None
-        assert len(cluster.embedding) > 0
+        entity = storage.get_entity(cluster.representative_source_id, cluster.representative_request_id, cluster.entity_type)
+        assert entity is not None
+        assert entity.embedding is not None
+        rep_entity = storage.get_entity(cluster.representative_source_id, cluster.representative_request_id, cluster.entity_type)
+        assert rep_entity is not None
+        assert len(rep_entity.embedding) > 0
