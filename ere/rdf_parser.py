@@ -39,6 +39,9 @@ Usage:
 
 from rdflib import Graph, Literal, Namespace, URIRef
 from rdflib.namespace import RDF, RDFS, OWL, XSD, FOAF, SKOS, DC, DCTERMS
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 # ─── Well-Known Namespace Registry ──────────────────────────────────────────
@@ -103,6 +106,7 @@ class RDFParser:
                 f"Failed to parse TTL content: {e}"
             ) from e
 
+        logger.info("rdf_parser-parse triples=%d", len(graph))
         return graph
 
     def extract_property(self, graph: Graph, xpath: str) -> list[str]:
@@ -148,6 +152,7 @@ class RDFParser:
                 elif isinstance(obj, URIRef):
                     results.append(str(obj))
 
+        logger.info("rdf_parser-extract_property xpath=%s values=%d", xpath, len(results))
         return results
 
     def _split_xpath(self, xpath: str) -> tuple[str, str]:

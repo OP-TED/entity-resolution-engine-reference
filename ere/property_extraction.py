@@ -154,7 +154,7 @@ class PropertyExtractionPipeline:
         try:
             graph = self._parser.parse(ttl_content)
         except RDFParseError as e:
-            logger.warning("Failed to parse TTL content: %s", e)
+            logger.warning("pipeline-extract_and_embed PARSE_FAILED: %s", e)
             return None
 
         # Step 2-5: Extract, preprocess, embed each property
@@ -163,73 +163,49 @@ class PropertyExtractionPipeline:
 
         for prop_def in self._properties:
             try:
-                # Extract property values from the graph
                 values = self._parser.extract_property(graph, prop_def.xpath)
             except (ValueError, Exception) as e:
                 logger.debug(
-                    "Failed to extract property '%s' (xpath='%s'): %s",
-                    prop_def.name,
-                    prop_def.xpath,
-                    e,
+                    "pipeline-extract_and_embed EXTRACT_FAILED prop=%s: %s",
+                    prop_def.name, e,
                 )
                 continue
 
-            # Skip if no values extracted
             if not values:
-                logger.debug(
-                    "Property '%s' (xpath='%s') returned no values, skipping",
-                    prop_def.name,
-                    prop_def.xpath,
-                )
+                logger.debug("pipeline-extract_and_embed EMPTY prop=%s", prop_def.name)
                 continue
 
-            # Sort multi-value properties lexicographically and join with space
             sorted_values = sorted(values)
             concatenated = " ".join(sorted_values)
 
-            # Truncate to maximum length
             if len(concatenated) > _MAX_PROPERTY_VALUE_LENGTH:
                 concatenated = concatenated[:_MAX_PROPERTY_VALUE_LENGTH]
 
-            # Apply preprocessing filter
             preprocessed = PreprocessingFilter.apply(concatenated, prop_def.filter)
 
-            # Skip if empty after preprocessing
             if not preprocessed:
-                logger.debug(
-                    "Property '%s' is empty after preprocessing with filter '%s', skipping",
-                    prop_def.name,
-                    prop_def.filter,
-                )
+                logger.debug("pipeline-extract_and_embed EMPTY_AFTER_FILTER prop=%s filter=%s", prop_def.name, prop_def.filter)
                 continue
 
-            # Embed the preprocessed value
             try:
                 embedding = self._embedder.embed(preprocessed)
             except Exception as e:
-                logger.error(
-                    "Failed to embed property '%s': %s",
-                    prop_def.name,
-                    e,
-                )
+                logger.error("pipeline-extract_and_embed EMBED_FAILED prop=%s: %s", prop_def.name, e)
                 continue
 
-            # Skip if embedder returned empty (disabled)
             if not embedding:
-                logger.debug(
-                    "Embedder returned empty for property '%s', skipping",
-                    prop_def.name,
-                )
+                logger.debug("pipeline-extract_and_embed EMBEDDER_DISABLED prop=%s", prop_def.name)
                 continue
 
             embeddings.append(embedding)
             weights.append(prop_def.weight)
+            logger.info("pipeline-extract_and_embed prop=%s weight=%.2f dim=%d", prop_def.name, prop_def.weight, len(embedding))
 
         # Step 6: Combine weighted embeddings
         if not embeddings:
-            logger.debug(
-                "No properties produced non-empty embeddings, returning None (fallback)"
-            )
+            logger.info("pipeline-extract_and_embed NO_PROPERTIES → fallback")
             return None
 
-        return combine_weighted_embeddings(embeddings, weights)
+        result = combine_weighted_embeddings(embeddings, weights)
+        logger.info("pipeline-extract_and_embed COMBINED properties=%d dim=%d", len(embeddings), len(result))
+        return result

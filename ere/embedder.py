@@ -45,11 +45,14 @@ Architecture:
 import hashlib
 import importlib
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Iterable
 
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 
 class EmbeddingConfig(BaseModel):
@@ -223,8 +226,10 @@ class HuggingFaceEmbedder:
 
         cache_file = self._cache_path(text)
         if cache_file.exists():
+            logger.info("embedder-embed CACHE_HIT text=%.40s...", text)
             return json.loads(cache_file.read_text("utf-8"))
 
+        logger.info("embedder-embed CACHE_MISS text=%.40s...", text)
         model = self._load_model()
         if model is not None:
             vector = model.encode(
@@ -257,7 +262,9 @@ class HuggingFaceEmbedder:
         Returns:
             A list of embedding vectors, one per input text.
         """
-        return [self.embed(text) for text in texts]
+        text_list = list(texts)
+        logger.info("embedder-embed_many count=%d", len(text_list))
+        return [self.embed(text) for text in text_list]
 
 
 def create_embedder(config: EmbeddingConfig | None = None) -> HuggingFaceEmbedder:

@@ -23,8 +23,11 @@ Usage:
     # "Cafe Resume"
 """
 
+import logging
 import re
 import unicodedata
+
+logger = logging.getLogger(__name__)
 
 
 class PreprocessingFilter:
@@ -112,15 +115,17 @@ class PreprocessingFilter:
         """
         match filter_name:
             case "uppercase":
-                return PreprocessingFilter.uppercase(value)
+                result = PreprocessingFilter.uppercase(value)
             case "lowercase":
-                return PreprocessingFilter.lowercase(value)
+                result = PreprocessingFilter.lowercase(value)
             case "trim":
-                return PreprocessingFilter.trim(value)
+                result = PreprocessingFilter.trim(value)
             case "remove_special_characters":
-                return PreprocessingFilter.remove_special_characters(value)
+                result = PreprocessingFilter.remove_special_characters(value)
             case _:
                 raise ValueError(
                     f"Unknown filter: '{filter_name}'. "
                     f"Valid filters: uppercase, lowercase, trim, remove_special_characters"
                 )
+        logger.info("preprocessing-apply filter=%s in_len=%d out_len=%d", filter_name, len(value), len(result))
+        return result

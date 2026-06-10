@@ -49,9 +49,12 @@ The storage layer is responsible for:
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+import logging
 from typing import Optional
 
 from ere.config import StorageConfig
+
+logger = logging.getLogger(__name__)
 
 
 # ─── Data Structures ─────────────────────────────────────────────────────────
@@ -212,22 +215,29 @@ class InMemoryStorage(StorageBackend):
     def store_entity(self, entity: StoredEntity) -> None:
         key = self._entity_key(entity.source_id, entity.request_id, entity.entity_type)
         self._entities[key] = entity
+        logger.info("storage-store_entity key=%s", key)
 
     def get_entity(self, source_id: str, request_id: str, entity_type: str) -> Optional[StoredEntity]:
         key = self._entity_key(source_id, request_id, entity_type)
-        return self._entities.get(key)
+        entity = self._entities.get(key)
+        logger.info("storage-get_entity key=%s found=%s", key, entity is not None)
+        return entity
 
     def get_cluster(self, cluster_id: str) -> Optional[Cluster]:
-        return self._clusters.get(cluster_id)
+        cluster = self._clusters.get(cluster_id)
+        logger.info("storage-get_cluster id=%.20s found=%s", cluster_id, cluster is not None)
+        return cluster
 
     def get_all_clusters(self, entity_type: Optional[str] = None) -> list[Cluster]:
         clusters = list(self._clusters.values())
         if entity_type:
             clusters = [c for c in clusters if c.entity_type == entity_type]
+        logger.info("storage-get_all_clusters entity_type=%s count=%d", entity_type, len(clusters))
         return clusters
 
     def create_cluster(self, cluster: Cluster) -> None:
         self._clusters[cluster.cluster_id] = cluster
+        logger.info("storage-create_cluster id=%.20s type=%s", cluster.cluster_id, cluster.entity_type)
 
     def add_entity_to_cluster(self, cluster_id: str, entity: StoredEntity) -> None:
         cluster = self._clusters.get(cluster_id)
@@ -235,18 +245,20 @@ class InMemoryStorage(StorageBackend):
             raise ValueError(f"Cluster not found: {cluster_id}")
         cluster.members.append(entity)
         entity.cluster_id = cluster_id
-        # Update representative content to latest member (simple strategy)
         cluster.representative_content = entity.content
+        logger.info("storage-add_entity_to_cluster cluster=%.20s members=%d", cluster_id, len(cluster.members))
 
     def store_cluster_embedding(self, cluster_id: str, embedding: list[float]) -> None:
         cluster = self._clusters.get(cluster_id)
         if cluster is None:
             raise ValueError(f"Cluster not found: {cluster_id}")
         cluster.embedding = embedding
+        logger.info("storage-store_cluster_embedding cluster=%.20s dim=%d", cluster_id, len(embedding))
 
     def clear_all(self) -> None:
         self._entities.clear()
         self._clusters.clear()
+        logger.info("storage-clear_all")
 
 
 # ─── Factory ─────────────────────────────────────────────────────────────────

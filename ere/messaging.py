@@ -126,7 +126,7 @@ class InMemoryBroker(MessageBroker):
         """Publish response to the in-memory response queue."""
         data = message.model_dump(mode="json")
         self._response_queue.append(data)
-        logger.debug("Published response: %s", message.type)
+        logger.info("messaging-publish_response type=%s", message.type)
 
     def consume_request(self) -> Optional[EntityMentionResolutionRequest]:
         """Consume next request from the in-memory request queue."""
@@ -135,9 +135,11 @@ class InMemoryBroker(MessageBroker):
 
         raw = self._request_queue.popleft()
         try:
-            return EntityMentionResolutionRequest.model_validate(raw)
+            request = EntityMentionResolutionRequest.model_validate(raw)
+            logger.info("messaging-consume_request id=%s", request.ere_request_id)
+            return request
         except Exception as e:
-            logger.warning("Failed to parse request: %s", e)
+            logger.warning("messaging-consume_request PARSE_ERROR: %s", e)
             return None
 
     def get_responses(self) -> list[dict]:
@@ -204,7 +206,7 @@ class RedisBroker(MessageBroker):
         """Publish response to the Redis response channel (list push)."""
         data = json.dumps(message.model_dump(mode="json"))
         self._redis.rpush(self._response_channel, data)
-        logger.debug("Published response to %s: %s", self._response_channel, message.type)
+        logger.info("messaging-publish_response channel=%s type=%s", self._response_channel, message.type)
 
     def consume_request(self) -> Optional[EntityMentionResolutionRequest]:
         """
@@ -219,9 +221,11 @@ class RedisBroker(MessageBroker):
         _, raw_data = result
         try:
             data = json.loads(raw_data)
-            return EntityMentionResolutionRequest.model_validate(data)
+            request = EntityMentionResolutionRequest.model_validate(data)
+            logger.info("messaging-consume_request id=%s", request.ere_request_id)
+            return request
         except Exception as e:
-            logger.warning("Failed to parse request from Redis: %s", e)
+            logger.warning("messaging-consume_request PARSE_ERROR: %s", e)
             return None
 
     def close(self) -> None:
