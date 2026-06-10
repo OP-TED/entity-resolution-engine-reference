@@ -6,10 +6,39 @@ Provides persistence backends for clusters and entity mentions.
 Implements a pluggable interface so different backends can be swapped
 via configuration without changing application code.
 
-Supported backends:
+Features:
+    - Abstract ``StorageBackend`` interface (Strategy pattern)
+    - InMemoryStorage for zero-dependency testing and development
+    - Factory function for backend instantiation from config
+    - Thread-safe data structures (when using InMemoryStorage in single-threaded mode)
+
+Supported Backends:
     - InMemoryStorage: Fast, no persistence (testing/development)
     - MongoDBStorage: MongoDB 8.x document store (see storage_mongodb.py)
     - PostgresStorage: PostgreSQL + pgvector (see storage_postgres.py)
+
+Usage:
+    from ere.storage import create_storage, InMemoryStorage
+    from ere.config import StorageConfig
+
+    # Direct instantiation for testing
+    storage = InMemoryStorage()
+    storage.store_entity(entity)
+
+    # Factory from config (production)
+    config = StorageConfig(backend="mongodb")
+    storage = create_storage(config)
+
+Dependencies:
+    - pydantic (via ere.config): Configuration validation.
+    - pymongo (optional): Required only for MongoDB backend.
+    - psycopg (optional): Required only for PostgreSQL backend.
+
+Architecture:
+    The module follows the **Strategy Pattern** (GoF): the StorageBackend ABC
+    defines the contract, and concrete implementations are selected at runtime
+    via the ``create_storage`` factory. This allows the service layer and engine
+    to work with any backend without conditional logic.
 
 The storage layer is responsible for:
     - Storing entity mentions and their cluster assignments
@@ -39,6 +68,7 @@ class StoredEntity:
     content_type: str
     cluster_id: Optional[str] = None
     parsed_representation: Optional[str] = None
+    embedding: Optional[list[float]] = None
 
 
 @dataclass
@@ -55,6 +85,8 @@ class Cluster:
     members: list[StoredEntity] = field(default_factory=list)
     # Representative content used for similarity comparisons against new mentions
     representative_content: Optional[str] = None
+    # Optional embedding vector for the representative content
+    embedding: Optional[list[float]] = None
 
 
 # ─── Storage Interface ───────────────────────────────────────────────────────
@@ -140,6 +172,20 @@ class StorageBackend(ABC):
         ...
 
     @abstractmethod
+    def store_cluster_embedding(self, cluster_id: str, embedding: list[float]) -> None:
+        """
+        Store or update the vector embedding for a cluster.
+
+        Args:
+            cluster_id: The cluster to update.
+            embedding: Embedding vector for the cluster's representative content.
+
+        Raises:
+            ValueError: If the cluster does not exist.
+        """
+        ...
+
+    @abstractmethod
     def clear_all(self) -> None:
         """Remove all stored data (used for rebuild operations)."""
         ...
@@ -191,6 +237,12 @@ class InMemoryStorage(StorageBackend):
         entity.cluster_id = cluster_id
         # Update representative content to latest member (simple strategy)
         cluster.representative_content = entity.content
+
+    def store_cluster_embedding(self, cluster_id: str, embedding: list[float]) -> None:
+        cluster = self._clusters.get(cluster_id)
+        if cluster is None:
+            raise ValueError(f"Cluster not found: {cluster_id}")
+        cluster.embedding = embedding
 
     def clear_all(self) -> None:
         self._entities.clear()

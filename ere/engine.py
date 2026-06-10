@@ -10,7 +10,34 @@ The engine is the heart of the ERE — it makes the clustering decisions.
 Different implementations can swap in more sophisticated algorithms while
 maintaining the same interface.
 
-Design principles:
+Features:
+    - Pluggable similarity algorithms (cosine, Jaccard, Levenshtein)
+    - Optional embedding-based semantic similarity via HuggingFaceEmbedder
+    - Deterministic canonical ID generation from the entity identity triad
+    - Advisory constraint support (proposed/excluded cluster IDs)
+    - Stable, repeatable resolution for identical inputs
+
+Usage:
+    from ere.engine import ResolutionEngine, create_similarity_algorithm
+    from ere.config import ClusteringConfig
+    from ere.storage import InMemoryStorage
+
+    storage = InMemoryStorage()
+    config = ClusteringConfig(similarity_threshold=0.8)
+    engine = ResolutionEngine(config, storage)
+    result = engine.resolve(entity_mention)
+
+Dependencies:
+    - hashlib: Used for deterministic SHA-256 canonical ID generation.
+    - ere.storage: Abstract StorageBackend and domain models.
+    - ere.embedder (optional): Sentence embeddings for semantic similarity.
+
+Architecture:
+    Follows the **Strategy Pattern** for similarity algorithms and the
+    **Engine-Authoritative** design principle: the ERE always decides
+    cluster assignments regardless of advisory constraints.
+
+Design Principles:
     - ERE is engine-authoritative: it decides cluster assignments
     - proposed_cluster_ids and excluded_cluster_ids are advisory only
     - The best candidate must be placed first in the response (ERS selects positionally)
@@ -20,10 +47,14 @@ Design principles:
 import hashlib
 import logging
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 
 from ere.config import ClusteringConfig
 from ere.models import ClusterReference, EntityMention, EntityMentionIdentifier
 from ere.storage import Cluster, StorageBackend, StoredEntity
+
+if TYPE_CHECKING:
+    from ere.embedder import HuggingFaceEmbedder
 
 logger = logging.getLogger(__name__)
 
@@ -213,16 +244,23 @@ class ResolutionEngine:
     for clustering decisions.
     """
 
-    def __init__(self, config: ClusteringConfig, storage: StorageBackend):
+    def __init__(
+        self,
+        config: ClusteringConfig,
+        storage: StorageBackend,
+        embedder: "HuggingFaceEmbedder | None" = None,
+    ):
         """
         Initialize the resolution engine.
 
         Args:
             config: Clustering configuration parameters.
             storage: Backend for persisting clusters and entities.
+            embedder: Optional embedder for generating and storing cluster embeddings.
         """
         self._config = config
         self._storage = storage
+        self._embedder = embedder
         self._similarity = create_similarity_algorithm(config.similarity_algorithm)
 
     def resolve(
@@ -253,6 +291,9 @@ class ResolutionEngine:
         entity_type = entity_mention.identifier.entity_type
         content = entity_mention.content
         excluded = set(excluded_cluster_ids or [])
+
+        # Generate embedding once — reused for both entity and cluster storage
+        embedding = self._embedder.embed(content) if self._embedder else None
 
         # Retrieve existing clusters for this entity type
         existing_clusters = self._storage.get_all_clusters(entity_type=entity_type)
@@ -290,9 +331,13 @@ class ResolutionEngine:
                 content=content,
                 content_type=entity_mention.content_type,
                 cluster_id=best_cluster.cluster_id,
+                embedding=embedding,
             )
             self._storage.store_entity(stored_entity)
             self._storage.add_entity_to_cluster(best_cluster.cluster_id, stored_entity)
+
+            if embedding:
+                self._storage.store_cluster_embedding(best_cluster.cluster_id, embedding)
 
             # Build candidate list (up to max_candidates)
             for cluster, score in scored_clusters[: self._config.max_candidates]:
@@ -319,6 +364,7 @@ class ResolutionEngine:
                 content=content,
                 content_type=entity_mention.content_type,
                 cluster_id=new_cluster_id,
+                embedding=embedding,
             )
             self._storage.store_entity(stored_entity)
 
@@ -327,8 +373,12 @@ class ResolutionEngine:
                 entity_type=entity_type,
                 members=[stored_entity],
                 representative_content=content,
+                embedding=embedding,
             )
             self._storage.create_cluster(new_cluster)
+
+            if embedding:
+                self._storage.store_cluster_embedding(new_cluster_id, embedding)
 
             candidates.append(
                 ClusterReference(

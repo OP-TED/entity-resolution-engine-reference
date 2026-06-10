@@ -5,6 +5,32 @@ Service Module
 Top-level orchestration layer that ties together messaging, engine, and storage.
 The EREService is the main entry point for processing resolution requests.
 
+Features:
+    - Full request lifecycle management (validate → resolve → respond)
+    - Three-tier error handling (domain errors, malformed input, unexpected failures)
+    - Traffic logging for observability and debugging
+    - RFC-9457 compliant error responses
+
+Usage:
+    from ere.service import EREService
+    from ere.config import load_config
+
+    config = load_config("config/ere_config.yaml")
+    service = EREService(config, engine, broker, storage)
+    service.process_request(request)
+
+Dependencies:
+    - ere.engine: The resolution engine that performs clustering decisions.
+    - ere.messaging: Message broker for consuming requests and publishing responses.
+    - ere.storage: Persistence layer for entities and clusters.
+    - ere.traffic: Traffic payload logger for development debugging.
+
+Architecture:
+    Follows the **Service Layer** pattern: the EREService encapsulates the
+    full request processing workflow, coordinating between the messaging layer
+    (input/output), the engine (business logic), and storage (persistence).
+    Error handling uses the **Error Response** pattern from RFC-9457.
+
 Responsibilities:
     - Validate incoming requests (schema, entity type support, content size)
     - Delegate resolution to the engine

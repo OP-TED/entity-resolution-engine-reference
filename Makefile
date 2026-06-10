@@ -60,6 +60,12 @@ format: ## Auto-format code with ruff
 	@poetry run ruff format ere/ tests/
 	$(call log_done,Code formatted.)
 
+.PHONY: lint-fix
+lint-fix: ## Auto-fix linting issues with ruff
+	$(call log_progress,Auto-fixing lint issues...)
+	@poetry run ruff check --fix ere/ tests/
+	$(call log_done,Lint issues fixed.)
+
 # ─── Testing ─────────────────────────────────────────────────────────────────────
 
 .PHONY: test

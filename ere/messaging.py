@@ -3,9 +3,41 @@ Messaging Module
 ================
 
 Provides the transport layer for ERS–ERE communication.
-Implements a pluggable interface supporting different backends:
+Implements a pluggable interface supporting different backends.
+
+Features:
+    - Abstract ``MessageBroker`` interface (Strategy pattern)
+    - InMemoryBroker: Zero-dependency testing with test inspection methods
+    - RedisBroker: Production-ready Redis LIST-based FIFO transport
+    - Automatic JSON serialization/deserialization via Pydantic
+    - Graceful error handling for malformed messages
+
+Supported Backends:
     - InMemoryBroker: For testing (no external dependencies)
     - RedisBroker: For production (requires Redis)
+
+Usage:
+    from ere.messaging import create_broker, InMemoryBroker
+    from ere.config import MessagingConfig
+
+    # Testing
+    broker = InMemoryBroker()
+    broker.enqueue_request(request_data)
+    request = broker.consume_request()
+
+    # Production
+    config = MessagingConfig(backend="redis")
+    broker = create_broker(config)
+
+Dependencies:
+    - redis (optional): Required only for the RedisBroker backend.
+      The redis package provides the blocking BLPOP/RPUSH primitives.
+    - pydantic (via ere.models): Message validation and serialization.
+
+Architecture:
+    Follows the **Strategy Pattern** for backend selection and the
+    **Message Queue** pattern for decoupled ERS–ERE communication.
+    Redis LISTs provide FIFO ordering with BLPOP blocking consumer semantics.
 
 The messaging layer handles:
     - Publishing responses to the ERS response channel

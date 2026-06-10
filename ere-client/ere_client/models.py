@@ -2,14 +2,38 @@
 Message Models
 ==============
 
-Pydantic models for the ERS–ERE message contract.
-These mirror the models defined in the ERE prototype (entity-resolution-spec)
-and are used for:
+Pydantic models for the ERS–ERE message contract (client-side mirror).
+
+These models mirror the schema defined in the ERE prototype and are used for:
     - Constructing well-formed resolution requests
     - Parsing and validating responses from the ERE
     - Type-safe access to response fields in tests
 
-Contract reference:
+Features:
+    - Full Pydantic v2 validation with typed fields and constraints
+    - Literal type discriminators for polymorphic deserialization
+    - RFC-9457 compliant error response structure
+    - Immutable domain objects for thread-safe consumption
+
+Usage:
+    from ere_client.models import EntityMentionResolutionRequest, EntityMention
+
+    request = EntityMentionResolutionRequest(
+        ere_request_id="req-001",
+        entity_mention=EntityMention(
+            identifiedBy=EntityMentionIdentifier(
+                source_id="client-1", request_id="r-1",
+                entity_type="http://www.w3.org/ns/org#Organization"),
+            content_type="text/plain",
+            content="Acme Corp",
+        ),
+    )
+
+Dependencies:
+    - pydantic: Provides runtime validation and JSON serialization.
+    - datetime: ISO-8601 timestamp handling.
+
+Contract Reference:
     - ere-service-schema.yaml (EREMessage hierarchy)
     - core-schema.yaml (EntityMention, ClusterReference, etc.)
 """

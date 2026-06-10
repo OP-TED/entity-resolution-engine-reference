@@ -97,12 +97,22 @@ class PostgresStorage(StorageBackend):
 
     def _ensure_schema(self) -> None:
         """
-        Create the pgvector extension and required tables if they don't exist.
+        Create the pgvector extension, tables, and indexes if they don't exist.
 
         Tables:
-            - entities: Entity mentions with unique triad constraint
+            - entities: Entity mentions with unique triad constraint and
+                        optional embedding vector per entity
             - clusters: Cluster metadata with optional pgvector embedding
-            - cluster_members: Links entities to their assigned cluster
+                        on the representative content
+
+        Indexes:
+            - idx_entities_cluster_id: B-tree on entities.cluster_id (join support)
+            - idx_clusters_entity_type: B-tree on clusters.entity_type (filter support)
+            - idx_entities_embedding: HNSW cosine index on entities.embedding (ANN search)
+            - idx_clusters_embedding: HNSW cosine index on clusters.embedding (ANN search)
+
+        HNSW is chosen over IVFFlat because it requires no training data and
+        gives good recall at query time even on small datasets.
         """
         vector_dim = self._config.vector_dimension
 
@@ -110,8 +120,8 @@ class PostgresStorage(StorageBackend):
             # Enable pgvector extension (requires superuser or extension already installed)
             cur.execute("CREATE EXTENSION IF NOT EXISTS vector")
 
-            # Entities table: stores all entity mentions
-            cur.execute("""
+            # Entities table: stores all entity mentions with per-entity embeddings
+            cur.execute(f"""
                 CREATE TABLE IF NOT EXISTS entities (
                     id SERIAL PRIMARY KEY,
                     source_id TEXT NOT NULL,
@@ -121,56 +131,80 @@ class PostgresStorage(StorageBackend):
                     content_type TEXT NOT NULL,
                     cluster_id TEXT,
                     parsed_representation TEXT,
-                    -- Unique constraint on the identification triad
+                    embedding vector({vector_dim}),
                     CONSTRAINT entity_triad_unique
                         UNIQUE (source_id, request_id, entity_type)
                 )
             """)
 
-            # Clusters table: stores cluster metadata and optional embedding
+            # Backward-compat: add embedding column to pre-existing entities tables
+            cur.execute(f"""
+                ALTER TABLE entities
+                ADD COLUMN IF NOT EXISTS embedding vector({vector_dim})
+            """)
+
+            # Clusters table: stores cluster metadata and representative embedding
             cur.execute(f"""
                 CREATE TABLE IF NOT EXISTS clusters (
                     id SERIAL PRIMARY KEY,
                     cluster_id TEXT NOT NULL UNIQUE,
                     entity_type TEXT NOT NULL,
                     representative_content TEXT,
-                    -- pgvector column for embedding-based similarity search
-                    -- Dimension must match the configured embedding model output
                     embedding vector({vector_dim})
                 )
             """)
 
-            # Index on entity_type for filtered cluster queries
+            # Backward-compat: add embedding column to pre-existing clusters tables
+            cur.execute(f"""
+                ALTER TABLE clusters
+                ADD COLUMN IF NOT EXISTS embedding vector({vector_dim})
+            """)
+
+            # ── B-tree indexes ────────────────────────────────────────────────
             cur.execute("""
                 CREATE INDEX IF NOT EXISTS idx_clusters_entity_type
                 ON clusters (entity_type)
             """)
 
-            # Index on cluster_id in entities for join queries
             cur.execute("""
                 CREATE INDEX IF NOT EXISTS idx_entities_cluster_id
                 ON entities (cluster_id)
             """)
 
+            # ── HNSW cosine indexes for embedding-based ANN search ────────────
+            # These enable fast approximate nearest-neighbour queries using the
+            # <=> (cosine distance) operator without a sequential scan.
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_entities_embedding
+                ON entities USING hnsw (embedding vector_cosine_ops)
+            """)
+
+            cur.execute("""
+                CREATE INDEX IF NOT EXISTS idx_clusters_embedding
+                ON clusters USING hnsw (embedding vector_cosine_ops)
+            """)
+
     def store_entity(self, entity: StoredEntity) -> None:
         """
-        Persist an entity mention.
+        Persist an entity mention, including its embedding vector when present.
 
         Uses INSERT ... ON CONFLICT for idempotent upsert behaviour.
         """
+        embedding_str = str(entity.embedding) if entity.embedding is not None else None
         with self._conn.cursor() as cur:
             cur.execute(
                 """
                 INSERT INTO entities (source_id, request_id, entity_type,
                                       content, content_type, cluster_id,
-                                      parsed_representation)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                                      parsed_representation, embedding)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s::vector)
                 ON CONFLICT (source_id, request_id, entity_type)
                 DO UPDATE SET
                     content = EXCLUDED.content,
                     content_type = EXCLUDED.content_type,
                     cluster_id = EXCLUDED.cluster_id,
-                    parsed_representation = EXCLUDED.parsed_representation
+                    parsed_representation = EXCLUDED.parsed_representation,
+                    embedding = EXCLUDED.embedding
                 """,
                 (
                     entity.source_id,
@@ -180,6 +214,7 @@ class PostgresStorage(StorageBackend):
                     entity.content_type,
                     entity.cluster_id,
                     entity.parsed_representation,
+                    embedding_str,
                 ),
             )
 
@@ -191,7 +226,7 @@ class PostgresStorage(StorageBackend):
             cur.execute(
                 """
                 SELECT source_id, request_id, entity_type, content,
-                       content_type, cluster_id, parsed_representation
+                       content_type, cluster_id, parsed_representation, embedding
                 FROM entities
                 WHERE source_id = %s AND request_id = %s AND entity_type = %s
                 """,
@@ -210,6 +245,7 @@ class PostgresStorage(StorageBackend):
             content_type=row[4],
             cluster_id=row[5],
             parsed_representation=row[6],
+            embedding=list(row[7]) if row[7] is not None else None,
         )
 
     def get_cluster(self, cluster_id: str) -> Optional[Cluster]:
@@ -434,7 +470,7 @@ class PostgresStorage(StorageBackend):
             cur.execute(
                 """
                 SELECT source_id, request_id, entity_type, content,
-                       content_type, cluster_id, parsed_representation
+                       content_type, cluster_id, parsed_representation, embedding
                 FROM entities
                 WHERE cluster_id = %s
                 """,
@@ -451,6 +487,7 @@ class PostgresStorage(StorageBackend):
                 content_type=row[4],
                 cluster_id=row[5],
                 parsed_representation=row[6],
+                embedding=list(row[7]) if row[7] is not None else None,
             )
             for row in rows
         ]

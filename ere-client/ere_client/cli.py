@@ -4,12 +4,38 @@ CLI Module
 
 Click-based command-line interface for the ERE test client.
 
+Features:
+    - Interactive entity resolution with configurable parameters
+    - Continuous response monitoring via ``listen`` command
+    - Connection diagnostics and queue inspection
+    - File-based request submission for repeatable testing
+    - Advisory constraint support (proposed/excluded cluster IDs)
+
 Commands:
     resolve   — Send a resolution request and wait for the response
     listen    — Continuously monitor the response channel
     status    — Show connection status and queue lengths
     flush     — Clear pending messages from a channel
     send-file — Send a request from a JSON file
+
+Usage:
+    ere-client resolve "ACME Corporation, London, UK"
+    ere-client listen
+    ere-client status
+    ere-client send-file samples/sample_request.json
+
+Dependencies:
+    - click: Command-line framework chosen for its decorator-based API,
+      automatic help generation, and option/argument handling.
+    - rich: Console output via ere_client.display module.
+    - ere_client.transport: Redis communication layer.
+    - ere_client.config: Configuration loading.
+
+Architecture:
+    Follows Click's **Group + Command** pattern where ``main`` is the CLI
+    group providing shared options (--config), and individual commands
+    (resolve, listen, status, flush, send-file) are registered as subcommands.
+    Each command creates its own transport instance for clean resource management.
 """
 
 import json

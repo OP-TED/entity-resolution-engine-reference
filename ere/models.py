@@ -2,13 +2,46 @@
 Data Models Module
 ==================
 
-Pydantic models implementing the ERS–ERE message contract.
-These mirror the schema defined in entity-resolution-spec and provide
-runtime validation, serialization, and type discrimination.
+Pydantic models implementing the ERS–ERE message contract for entity resolution.
+These mirror the schema defined in entity-resolution-spec and provide runtime
+validation, JSON serialization/deserialization, and type discrimination via
+the ``type`` field discriminator pattern.
 
-Contract reference:
+Features:
+    - Full Pydantic v2 validation with typed fields and constraints
+    - Polymorphic message deserialization via ``type`` discriminator
+    - Immutable domain objects (EntityMentionIdentifier, ClusterReference)
+    - RFC-9457 compliant error responses
+    - Alias support for ERS JSON field names (e.g., ``identifiedBy``)
+
+Usage:
+    from ere.models import EntityMentionResolutionRequest, EntityMention
+
+    request = EntityMentionResolutionRequest(
+        ere_request_id="req-001",
+        entity_mention=EntityMention(
+            identifiedBy={"source_id": "src-1", "request_id": "r-1",
+                          "entity_type": "http://www.w3.org/ns/org#Organization"},
+            content_type="text/plain",
+            content="Acme Corp",
+        ),
+    )
+    print(request.model_dump_json())
+
+Contract Reference:
     - ere-service-schema.yaml (EREMessage hierarchy)
     - core-schema.yaml (EntityMention, ClusterReference, etc.)
+
+Dependencies:
+    - pydantic: Chosen for its runtime validation, JSON schema generation,
+      and field aliasing support, which maps directly to the ERS contract.
+    - datetime: Standard library for ISO-8601 timestamp handling.
+
+Architecture:
+    The module follows the **Typed Message** pattern: a base EREMessage class
+    defines the common envelope (type, ere_request_id, timestamp), and concrete
+    subclasses add payload-specific fields. This enables polymorphic dispatch
+    on the ``type`` field during deserialization.
 """
 
 from datetime import datetime
