@@ -299,24 +299,38 @@ class ResolutionEngine:
         content = entity_mention.content
         excluded = set(excluded_cluster_ids or [])
 
+        logger.info(
+            "engine-resolve START src=%s req=%s type=%s content_type=%s content_len=%d",
+            entity_mention.identifier.source_id,
+            entity_mention.identifier.request_id,
+            entity_type,
+            entity_mention.content_type,
+            len(content),
+        )
+
         # Generate embedding — use property pipeline for TTL content if available
         embedding = None
         if (
             entity_mention.content_type == "text/turtle"
             and entity_type in self._property_pipelines
         ):
+            logger.info("engine-resolve PIPELINE_ROUTE entity_type=%s", entity_type)
             pipeline = self._property_pipelines[entity_type]
             embedding = pipeline.extract_and_embed(content)
             if embedding is None:
                 # Fallback: pipeline returned None (no properties extracted)
                 logger.info(
-                    "Property pipeline returned None for %s/%s, falling back to full-content embedding",
+                    "engine-resolve PIPELINE_FALLBACK src=%s req=%s (no properties extracted)",
                     entity_mention.identifier.source_id,
                     entity_mention.identifier.request_id,
                 )
                 embedding = self._embedder.embed(content) if self._embedder else None
+            else:
+                logger.info("engine-resolve PIPELINE_OK dim=%d", len(embedding))
         else:
             # Non-TTL content or no pipeline configured: use full-content embedding
+            if self._embedder:
+                logger.info("engine-resolve FULL_CONTENT_EMBED content_type=%s", entity_mention.content_type)
             embedding = self._embedder.embed(content) if self._embedder else None
 
         # Retrieve existing clusters for this entity type
@@ -340,12 +354,20 @@ class ResolutionEngine:
         # Sort by similarity descending (best match first)
         scored_clusters.sort(key=lambda x: x[1], reverse=True)
 
+        logger.info(
+            "engine-resolve SIMILARITY clusters_checked=%d above_threshold=%d best=%.4f",
+            len(existing_clusters),
+            len(scored_clusters),
+            scored_clusters[0][1] if scored_clusters else 0.0,
+        )
+
         # Determine if best match exceeds the clustering threshold
         candidates: list[ClusterReference] = []
 
         if scored_clusters and scored_clusters[0][1] >= self._config.similarity_threshold:
             # Assign to existing cluster(s)
             best_cluster, best_score = scored_clusters[0]
+            logger.info("engine-resolve ASSIGN_TO_CLUSTER id=%.20s score=%.4f", best_cluster.cluster_id, best_score)
 
             # Add entity to the best cluster
             stored_entity = StoredEntity(
@@ -375,6 +397,7 @@ class ResolutionEngine:
         else:
             # No sufficient match — create a new singleton cluster
             new_cluster_id = self._compute_canonical_id(entity_mention.identifier)
+            logger.info("engine-resolve NEW_SINGLETON id=%.20s", new_cluster_id)
 
             # Check proposed clusters — if one is suggested and matches the canonical ID pattern,
             # use it (this supports the timeout/re-request flow)

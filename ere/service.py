@@ -134,15 +134,17 @@ class EREService:
         self._traffic.log_payload_json("INCOMING", request)
 
         logger.info(
-            "Processing request %s for entity %s/%s",
+            "service-process_request START id=%s src=%s req=%s content_type=%s",
             request.ere_request_id,
             request.entity_mention.identifier.source_id,
             request.entity_mention.identifier.request_id,
+            request.entity_mention.content_type,
         )
 
         try:
             # Step 1: Validate the request
             self._validate_request(request)
+            logger.info("service-process_request VALIDATED id=%s", request.ere_request_id)
 
             # Step 2: Run resolution
             result = self._engine.resolve(
@@ -167,7 +169,7 @@ class EREService:
             self._traffic.log_payload_json("OUTGOING", response)
 
             logger.info(
-                "Published resolution response for %s — %d candidates",
+                "service-process_request DONE id=%s candidates=%d",
                 request.ere_request_id,
                 len(result.candidates),
             )

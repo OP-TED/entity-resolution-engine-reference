@@ -78,6 +78,35 @@ logging:
   # Truncate entity content in traffic logs to avoid flooding the console.
   traffic_log_max_content_length: 500
 
+# ─── Embedding ──────────────────────────────────────────────────────────────
+embedding:
+  enabled: true
+  model_name: "sentence-transformers/all-MiniLM-L6-v2"
+  cache_dir: ".cache/embeddings"
+  normalize_embeddings: true
+  batch_size: 32
+  device: null
+
+# ─── Property Extraction ────────────────────────────────────────────────────
+property_extraction:
+  "http://www.w3.org/ns/org#Organization":
+    - name: "legal_name"
+      xpath: "org:Organization/epo:hasLegalName"
+      weight: 3.0
+      filter: "lowercase"
+    - name: "buyer_legal_type"
+      xpath: "org:Organization/epo:hasBuyerLegalType"
+      weight: 1.0
+      filter: "trim"
+    - name: "main_activity"
+      xpath: "org:Organization/epo:hasMainActivity"
+      weight: 1.5
+      filter: "trim"
+    - name: "identifier"
+      xpath: "org:Organization/adms:identifier"
+      weight: 2.0
+      filter: "remove_special_characters"
+
 # ─── Operational Limits ─────────────────────────────────────────────────────
 limits:
   # Maximum entity content size in bytes. Larger payloads are rejected.
