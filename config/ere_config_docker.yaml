@@ -93,7 +93,7 @@ property_extraction:
     - name: "legal_name"
       xpath: "org:Organization/epo:hasLegalName"
       weight: 3.0
-      filter: "lowercase"
+      filter: ["trim", "lowercase"]
     - name: "buyer_legal_type"
       xpath: "org:Organization/epo:hasBuyerLegalType"
       weight: 1.0
@@ -105,7 +105,7 @@ property_extraction:
     - name: "identifier"
       xpath: "org:Organization/adms:identifier"
       weight: 2.0
-      filter: "remove_special_characters"
+      filter: ["trim", "remove_special_characters"]
 
 # ─── Operational Limits ─────────────────────────────────────────────────────
 limits:

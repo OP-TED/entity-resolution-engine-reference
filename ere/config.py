@@ -318,7 +318,9 @@ class PropertyDefinition(BaseModel):
             Uses simplified path notation (e.g., "org:Organization/org:legalName").
         weight: Numeric weight controlling this property's contribution
             to the final Composite_Vector. Higher = more influence.
-        filter: Text preprocessing filter applied before embedding.
+        filters: One or more text preprocessing filters applied in sequence
+            before embedding. Can be a single filter string or a list.
+            Filters are applied in the order specified.
     """
 
     name: str = Field(
@@ -339,10 +341,32 @@ class PropertyDefinition(BaseModel):
         le=10.0,
         description="Weight for embedding combination (0 < weight <= 10)",
     )
-    filter: Literal["uppercase", "lowercase", "trim", "remove_special_characters"] = Field(
+    filters: list[Literal["uppercase", "lowercase", "trim", "remove_special_characters"]] = Field(
         ...,
-        description="Preprocessing filter to apply before embedding",
+        min_length=1,
+        description="Preprocessing filter(s) to apply in sequence before embedding",
+        alias="filter",
     )
+
+    model_config = {"populate_by_name": True}
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_filter_to_list(cls, data: dict) -> dict:
+        """Accept both a single filter string and a list of filters.
+
+        YAML examples:
+            filter: "lowercase"                → filters: ["lowercase"]
+            filter: ["trim", "lowercase"]      → filters: ["trim", "lowercase"]
+        """
+        if isinstance(data, dict):
+            # Handle both 'filter' and 'filters' keys
+            val = data.get("filter") or data.get("filters")
+            if isinstance(val, str):
+                data["filter"] = [val]
+            elif isinstance(val, list):
+                data["filter"] = val
+        return data
 
 
 class PropertyExtractionConfig(BaseModel):

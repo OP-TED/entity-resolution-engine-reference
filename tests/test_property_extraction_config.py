@@ -39,7 +39,7 @@ class TestPropertyDefinition:
         assert prop.name == "legal_name"
         assert prop.xpath == "org:Organization/org:legalName"
         assert prop.weight == 2.0
-        assert prop.filter == "lowercase"
+        assert prop.filters == ["lowercase"]
 
     def test_all_valid_filters(self):
         """All four valid filter values are accepted."""
@@ -50,7 +50,17 @@ class TestPropertyDefinition:
                 weight=1.0,
                 filter=filter_name,
             )
-            assert prop.filter == filter_name
+            assert prop.filters == [filter_name]
+
+    def test_filter_list_accepted(self):
+        """A list of filters is accepted and stored in order."""
+        prop = PropertyDefinition(
+            name="test",
+            xpath="test/path",
+            weight=1.0,
+            filter=["trim", "lowercase", "remove_special_characters"],
+        )
+        assert prop.filters == ["trim", "lowercase", "remove_special_characters"]
 
     def test_weight_at_boundary_max(self):
         """Weight of exactly 10.0 (upper boundary) is accepted."""
@@ -305,7 +315,7 @@ property_extraction:
         assert len(props) == 2
         assert props[0].name == "legal_name"
         assert props[0].weight == 2.0
-        assert props[0].filter == "lowercase"
+        assert props[0].filters == ["lowercase"]
         assert props[1].name == "identifier"
         assert props[1].weight == 3.0
 

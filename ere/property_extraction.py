@@ -199,10 +199,12 @@ class PropertyExtractionPipeline:
             if len(concatenated) > _MAX_PROPERTY_VALUE_LENGTH:
                 concatenated = concatenated[:_MAX_PROPERTY_VALUE_LENGTH]
 
-            preprocessed = PreprocessingFilter.apply(concatenated, prop_def.filter)
+            preprocessed = concatenated
+            for filter_name in prop_def.filters:
+                preprocessed = PreprocessingFilter.apply(preprocessed, filter_name)
 
             if not preprocessed:
-                logger.debug("pipeline-extract_and_embed EMPTY_AFTER_FILTER prop=%s filter=%s", prop_def.name, prop_def.filter)
+                logger.debug("pipeline-extract_and_embed EMPTY_AFTER_FILTER prop=%s filters=%s", prop_def.name, prop_def.filters)
                 continue
 
             # Record the preprocessed value for parsed_representation
