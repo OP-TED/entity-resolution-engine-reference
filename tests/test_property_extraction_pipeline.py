@@ -113,17 +113,17 @@ class TestPipelineEndToEnd:
         result = pipeline.extract_and_embed(SAMPLE_ORG_TTL)
 
         assert result is not None
-        assert isinstance(result, list)
-        assert len(result) > 0
+        assert isinstance(result.embedding, list)
+        assert len(result.embedding) > 0
         # All values should be floats
-        assert all(isinstance(v, float) for v in result)
+        assert all(isinstance(v, float) for v in result.embedding)
 
     def test_output_is_normalized(self, pipeline: PropertyExtractionPipeline):
         """The output composite vector has unit L2 norm."""
         result = pipeline.extract_and_embed(SAMPLE_ORG_TTL)
 
         assert result is not None
-        norm = math.sqrt(sum(x * x for x in result))
+        norm = math.sqrt(sum(x * x for x in result.embedding))
         assert abs(norm - 1.0) < 1e-7
 
     def test_deterministic_output(self, pipeline: PropertyExtractionPipeline):
@@ -131,7 +131,19 @@ class TestPipelineEndToEnd:
         result1 = pipeline.extract_and_embed(SAMPLE_ORG_TTL)
         result2 = pipeline.extract_and_embed(SAMPLE_ORG_TTL)
 
-        assert result1 == result2
+        assert result1.embedding == result2.embedding
+
+    def test_parsed_representation_populated(self, pipeline: PropertyExtractionPipeline):
+        """Pipeline populates parsed_representation with extracted key=value pairs."""
+        result = pipeline.extract_and_embed(SAMPLE_ORG_TTL)
+
+        assert result is not None
+        assert result.parsed_representation is not None
+        import json
+        props = json.loads(result.parsed_representation)
+        assert "legal_name" in props
+        assert "acme corporation" in props["legal_name"]
+        assert "identifier" in props
 
 
 class TestPipelineMissingProperties:
@@ -144,7 +156,7 @@ class TestPipelineMissingProperties:
 
         # Should still produce a vector from the available property
         assert result is not None
-        assert len(result) > 0
+        assert len(result.embedding) > 0
 
     def test_all_properties_missing_returns_none(
         self,
@@ -232,7 +244,7 @@ class TestPipelineMultiValueProperties:
         result = pipeline.extract_and_embed(SAMPLE_ORG_TTL)
         assert result is not None
         # Produces a valid normalized vector
-        norm = math.sqrt(sum(x * x for x in result))
+        norm = math.sqrt(sum(x * x for x in result.embedding))
         assert abs(norm - 1.0) < 1e-7
 
     def test_single_value_property_no_join_needed(

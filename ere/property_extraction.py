@@ -28,7 +28,9 @@ Usage:
     vector = pipeline.extract_and_embed(ttl_content)
 """
 
+import json
 import logging
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -96,6 +98,20 @@ def combine_weighted_embeddings(
 _MAX_PROPERTY_VALUE_LENGTH = 10_000
 
 
+@dataclass
+class ExtractionResult:
+    """Result of the property extraction pipeline.
+
+    Attributes:
+        embedding: The normalized Composite_Vector (list of floats).
+        parsed_representation: JSON string of extracted key=value pairs
+            for all properties that contributed to the embedding.
+    """
+    embedding: list[float]
+    parsed_representation: str
+    extracted_properties: dict[str, str] = field(default_factory=dict)
+
+
 class PropertyExtractionPipeline:
     """Coordinates RDF parsing, property extraction, preprocessing, and embedding.
 
@@ -136,7 +152,7 @@ class PropertyExtractionPipeline:
         self._embedder = embedder
         self._parser = parser
 
-    def extract_and_embed(self, ttl_content: str) -> list[float] | None:
+    def extract_and_embed(self, ttl_content: str) -> ExtractionResult | None:
         """Execute the full extraction pipeline on TTL content.
 
         Parses the TTL content, extracts each configured property, applies
@@ -146,9 +162,10 @@ class PropertyExtractionPipeline:
             ttl_content: Raw RDF/TTL (Turtle) string content.
 
         Returns:
-            A normalized Composite_Vector as a list of floats, or None if
-            no properties produce non-empty values (signals fallback to
-            full-content embedding).
+            An ExtractionResult containing the Composite_Vector and a
+            parsed_representation JSON string of extracted key=value pairs,
+            or None if no properties produce non-empty values (signals
+            fallback to full-content embedding).
         """
         # Step 1: Parse TTL content into RDF graph
         try:
@@ -160,6 +177,7 @@ class PropertyExtractionPipeline:
         # Step 2-5: Extract, preprocess, embed each property
         embeddings: list[list[float]] = []
         weights: list[float] = []
+        extracted_properties: dict[str, str] = {}
 
         for prop_def in self._properties:
             try:
@@ -187,6 +205,9 @@ class PropertyExtractionPipeline:
                 logger.debug("pipeline-extract_and_embed EMPTY_AFTER_FILTER prop=%s filter=%s", prop_def.name, prop_def.filter)
                 continue
 
+            # Record the preprocessed value for parsed_representation
+            extracted_properties[prop_def.name] = preprocessed
+
             try:
                 embedding = self._embedder.embed(preprocessed)
             except Exception as e:
@@ -206,6 +227,12 @@ class PropertyExtractionPipeline:
             logger.info("pipeline-extract_and_embed NO_PROPERTIES → fallback")
             return None
 
-        result = combine_weighted_embeddings(embeddings, weights)
-        logger.info("pipeline-extract_and_embed COMBINED properties=%d dim=%d", len(embeddings), len(result))
-        return result
+        composite = combine_weighted_embeddings(embeddings, weights)
+        parsed_repr = json.dumps(extracted_properties, ensure_ascii=False)
+        logger.info("pipeline-extract_and_embed COMBINED properties=%d dim=%d", len(embeddings), len(composite))
+
+        return ExtractionResult(
+            embedding=composite,
+            parsed_representation=parsed_repr,
+            extracted_properties=extracted_properties,
+        )

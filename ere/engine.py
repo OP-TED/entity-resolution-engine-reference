@@ -310,14 +310,15 @@ class ResolutionEngine:
 
         # Generate embedding — use property pipeline for TTL content if available
         embedding = None
+        parsed_representation = None
         if (
             entity_mention.content_type == "text/turtle"
             and entity_type in self._property_pipelines
         ):
             logger.info("engine-resolve PIPELINE_ROUTE entity_type=%s", entity_type)
             pipeline = self._property_pipelines[entity_type]
-            embedding = pipeline.extract_and_embed(content)
-            if embedding is None:
+            extraction_result = pipeline.extract_and_embed(content)
+            if extraction_result is None:
                 # Fallback: pipeline returned None (no properties extracted)
                 logger.info(
                     "engine-resolve PIPELINE_FALLBACK src=%s req=%s (no properties extracted)",
@@ -326,6 +327,8 @@ class ResolutionEngine:
                 )
                 embedding = self._embedder.embed(content) if self._embedder else None
             else:
+                embedding = extraction_result.embedding
+                parsed_representation = extraction_result.parsed_representation
                 logger.info("engine-resolve PIPELINE_OK dim=%d", len(embedding))
         else:
             # Non-TTL content or no pipeline configured: use full-content embedding
@@ -377,6 +380,7 @@ class ResolutionEngine:
                 content=content,
                 content_type=entity_mention.content_type,
                 cluster_id=best_cluster.cluster_id,
+                parsed_representation=parsed_representation,
                 embedding=embedding,
             )
             self._storage.store_entity(stored_entity)
@@ -411,6 +415,7 @@ class ResolutionEngine:
                 content=content,
                 content_type=entity_mention.content_type,
                 cluster_id=new_cluster_id,
+                parsed_representation=parsed_representation,
                 embedding=embedding,
             )
             self._storage.store_entity(stored_entity)
