@@ -6,9 +6,31 @@ Starts the ERE service consumer loop.
 Loads configuration, initializes all components, and begins consuming
 resolution requests from the messaging channel.
 
+Features:
+    - Command-line argument parsing for config file path
+    - Environment variable override via ERE_CONFIG
+    - Graceful shutdown on SIGINT/SIGTERM signals
+    - Coloured startup banner with configuration summary
+    - Full component initialization (storage, broker, embedder, engine, service)
+
 Usage:
     python -m ere.main
     python -m ere.main --config path/to/config.yaml
+    ERE_CONFIG=config/ere_config_docker.yaml python -m ere.main
+
+Dependencies:
+    - ere.config: Configuration loading and validation.
+    - ere.embedder: Optional embedding generation.
+    - ere.engine: Resolution algorithm.
+    - ere.messaging: Message transport (Redis or InMemory).
+    - ere.service: Request processing orchestration.
+    - ere.storage: Persistence (InMemory, MongoDB, or PostgreSQL).
+
+Architecture:
+    Follows the **Composition Root** pattern: all dependencies are wired
+    together at the top level in ``main()``, then the consumer loop runs
+    until a shutdown signal is received. No global mutable state exists
+    outside the signal handler flag.
 
 The service runs indefinitely, processing requests as they arrive.
 Use Ctrl+C (SIGINT) for graceful shutdown.
@@ -21,6 +43,7 @@ import signal
 from pathlib import Path
 
 from ere.config import load_config
+from ere.embedder import create_embedder
 from ere.engine import ResolutionEngine
 from ere.messaging import create_broker
 from ere.service import EREService
@@ -141,7 +164,8 @@ def main() -> None:
     # Initialize components
     storage = create_storage(config.storage)
     broker = create_broker(config.messaging)
-    engine = ResolutionEngine(config=config.clustering, storage=storage)
+    embedder = create_embedder(config.embedding) if config.embedding.enabled else None
+    engine = ResolutionEngine(config=config.clustering, storage=storage, embedder=embedder)
     service = EREService(config=config, engine=engine, broker=broker, storage=storage)
 
     # Register signal handlers for graceful shutdown

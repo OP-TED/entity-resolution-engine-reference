@@ -4,6 +4,12 @@ Display Module
 
 Rich-based terminal output for formatting requests and responses.
 
+Features:
+    - Colour-coded panels by message type (cyan=request, green=response, red=error)
+    - Structured candidate tables with confidence and similarity scores
+    - Status dashboard with connection diagnostics and queue lengths
+    - Graceful fallback for unknown message types (raw JSON display)
+
 Provides colour-coded, structured display of:
     - Sent requests (cyan panel with field summary)
     - Resolution responses (green panel with candidate table)
@@ -11,8 +17,22 @@ Provides colour-coded, structured display of:
     - Unknown/unexpected responses (yellow panel with raw JSON)
     - Connection status (table with queue lengths)
 
-All output goes through the shared `console` instance for consistent
-formatting and width detection.
+Usage:
+    from ere_client.display import display_response, display_request_sent, console
+
+    display_request_sent(request_data)
+    display_response(response_data)
+
+Dependencies:
+    - rich: Terminal formatting library chosen for its Panel, Table, and
+      Console abstractions that handle terminal width detection and colour
+      support automatically.
+
+Architecture:
+    Follows the **Dispatcher** pattern: ``display_response`` inspects the
+    message ``type`` field and routes to the appropriate formatter function.
+    All output goes through the shared ``console`` instance for consistent
+    formatting and width detection.
 """
 
 import json

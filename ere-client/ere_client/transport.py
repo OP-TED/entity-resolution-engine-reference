@@ -4,6 +4,13 @@ Transport Module
 
 Handles Redis communication between the client and the ERE service.
 
+Features:
+    - RPUSH-based request publishing (append to list)
+    - BLPOP-based response consumption (blocking pop)
+    - Continuous streaming via generator (``consume_responses_stream``)
+    - Connection health checking (PING)
+    - Queue inspection and flushing utilities
+
 The transport layer uses Redis lists as FIFO queues:
     - RPUSH to publish messages (append to the end of the list)
     - BLPOP to consume messages (blocking pop from the front)
@@ -18,6 +25,17 @@ Usage:
     transport = RedisTransport(RedisConfig(host="localhost"))
     transport.publish_request({"type": "EntityMentionResolutionRequest", ...})
     response = transport.consume_response(timeout=30)
+
+Dependencies:
+    - redis: The redis-py client library. Used for its BLPOP/RPUSH
+      primitives and connection pooling. Requires Redis server 5.0+.
+    - json (stdlib): JSON serialization for message payloads.
+
+Architecture:
+    Follows the **Gateway** pattern: encapsulates all Redis communication
+    details behind a simple publish/consume interface. The ERE service uses
+    the same Redis list pattern on its side (via RedisBroker), ensuring
+    interoperability.
 """
 
 import json

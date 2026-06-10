@@ -1,0 +1,276 @@
+"""
+Embedding Module
+================
+
+Configurable text embedding generation using Hugging Face sentence-transformer
+models with a local file-system cache for repeated requests.
+
+This module provides the vector embedding capability required by the Resolution
+Engine's cosine similarity algorithm. Embeddings are generated lazily (model
+loaded on first use) and cached to disk to avoid redundant computation during
+development and testing cycles.
+
+Features:
+    - Lazy model loading to minimize startup time when embeddings are disabled
+    - SHA-256 content-addressed file cache (one JSON file per unique text+model)
+    - Graceful fallback to deterministic hash-based pseudo-embeddings when the
+      sentence-transformers library is unavailable
+    - Batch encoding support via ``embed_many``
+    - Configurable model, device, normalization, and batch size
+
+Usage:
+    from ere.embedder import create_embedder, EmbeddingConfig
+
+    config = EmbeddingConfig(enabled=True)
+    embedder = create_embedder(config)
+
+    vector = embedder.embed("Acme Corporation")
+    print(len(vector))  # 384 for all-MiniLM-L6-v2
+
+    vectors = embedder.embed_many(["Acme Corp", "Globex Inc"])
+
+Dependencies:
+    - sentence-transformers (optional): Provides the actual embedding model.
+      This is an optional dependency because it pulls in PyTorch/ONNX which
+      adds ~2GB to the environment. When absent, the fallback embedding is used.
+    - pydantic: Configuration validation.
+
+Architecture:
+    Follows the **Lazy Initialization** pattern for the model and the
+    **Content-Addressed Cache** pattern for embeddings. The cache key is
+    a SHA-256 hash of (text, model_name, normalize_flag), ensuring cache
+    invalidation when model or normalization settings change.
+"""
+
+import hashlib
+import importlib
+import json
+import os
+from pathlib import Path
+from typing import Iterable
+
+from pydantic import BaseModel, Field
+
+
+class EmbeddingConfig(BaseModel):
+    """Configuration for the HuggingFaceEmbedder.
+
+    Controls model selection, caching behavior, normalization, and device
+    placement. All fields have sensible defaults for the all-MiniLM-L6-v2
+    model commonly used in entity resolution research.
+
+    Thread Safety:
+        This is a pure data class and is safe to share across threads.
+    """
+
+    enabled: bool = Field(default=True, description="Enable embedding generation")
+    model_name: str = Field(
+        default="sentence-transformers/all-MiniLM-L6-v2",
+        description="Hugging Face sentence-transformer model to use",
+    )
+    cache_dir: str = Field(
+        default=".cache/embeddings",
+        description="Directory used for local embedding cache files",
+    )
+    normalize_embeddings: bool = Field(
+        default=True,
+        description="Normalize vectors returned by the model",
+    )
+    batch_size: int = Field(default=32, ge=1, description="Batch size for encoding")
+    device: str | None = Field(default=None, description="Device override: cpu/cuda")
+
+
+class HuggingFaceEmbedder:
+    """Generate and cache text embeddings using Hugging Face sentence-transformer models.
+
+    Responsibilities:
+        - Load and manage a sentence-transformer model (lazy initialization)
+        - Compute text embeddings with configurable normalization
+        - Cache embeddings to the local filesystem using content-addressed keys
+        - Provide a deterministic fallback when the model library is unavailable
+
+    Design Rationale:
+        The embedder is separated from the ResolutionEngine to allow independent
+        testing and to support the optional dependency pattern — the engine works
+        with or without real embeddings.
+
+    Thread Safety:
+        The model is loaded lazily and stored as an instance attribute. Once loaded,
+        sentence-transformer ``encode()`` is thread-safe for inference. The file cache
+        uses atomic-write-safe paths (one file per key), so concurrent reads are safe
+        but concurrent writes to the same key may race (acceptable for a cache).
+
+    Example:
+        >>> embedder = HuggingFaceEmbedder(EmbeddingConfig(enabled=True))
+        >>> vec = embedder.embed("Acme Corporation")
+        >>> len(vec)
+        384
+    """
+
+    def __init__(self, config: EmbeddingConfig | None = None):
+        """Initialize the embedder with the given configuration.
+
+        Args:
+            config: Embedding configuration. If None, uses defaults
+                (model=all-MiniLM-L6-v2, cache_dir=.cache/embeddings).
+        """
+        self.config = config or EmbeddingConfig()
+        self._model = None
+
+    @staticmethod
+    def _cache_key(text: str, model_name: str, normalize_embeddings: bool) -> str:
+        """Compute a content-addressed cache key for a (text, model, normalize) triple.
+
+        Args:
+            text: The input text to embed.
+            model_name: The Hugging Face model identifier.
+            normalize_embeddings: Whether normalization is applied.
+
+        Returns:
+            A 64-character hex SHA-256 digest string.
+        """
+        # Deterministic JSON serialization ensures identical inputs always
+        # produce the same cache key regardless of Python dict ordering.
+        payload = json.dumps(
+            {"text": text, "model": model_name, "normalize": normalize_embeddings},
+            sort_keys=True,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _cache_path(self, text: str) -> Path:
+        """Resolve the filesystem path where a cached embedding should be stored.
+
+        The cache directory structure is:
+            {cache_dir}/{model_name_safe}/{sha256_key}.json
+
+        Args:
+            text: The input text whose embedding is being cached.
+
+        Returns:
+            Absolute Path to the cache JSON file (may or may not exist yet).
+        """
+        cache_root = Path(self.config.cache_dir)
+        cache_root.mkdir(parents=True, exist_ok=True)
+        # Replace forward slashes in model name to create a valid directory name
+        model_dir = cache_root / self.config.model_name.replace("/", "__")
+        model_dir.mkdir(parents=True, exist_ok=True)
+        return model_dir / f"{self._cache_key(text, self.config.model_name, self.config.normalize_embeddings)}.json"
+
+    def _load_model(self):
+        """Lazily load the sentence-transformer model on first use.
+
+        Returns:
+            The loaded SentenceTransformer model, or None if the library
+            is not available or model loading fails.
+
+        Note:
+            Model loading is expensive (~1-3 seconds depending on the model).
+            Once loaded, the model is cached as ``self._model`` for reuse.
+        """
+        if self._model is not None:
+            return self._model
+
+        try:
+            # Dynamic import allows the library to be an optional dependency
+            sentence_transformers = importlib.import_module("sentence_transformers")
+            model = sentence_transformers.SentenceTransformer(self.config.model_name, device=self.config.device)
+        except Exception:
+            model = None
+
+        self._model = model
+        return model
+
+    def _fallback_embedding(self, text: str) -> list[float]:
+        """Generate a deterministic pseudo-embedding when the real model is unavailable.
+
+        Uses the first 32 bytes of the text's SHA-256 hash, mapped to [-1.0, 1.0].
+        This produces a 32-dimensional vector that is consistent for the same input
+        but NOT semantically meaningful — suitable only for testing pipeline flow.
+
+        Args:
+            text: The input text.
+
+        Returns:
+            A list of 32 floats in the range [-1.0, 1.0].
+        """
+        digest = hashlib.sha256(text.encode("utf-8")).digest()
+        values = []
+        # Map each byte to the [-1, 1] range for a normalized-ish vector
+        for byte in digest[:32]:
+            values.append((byte / 255.0) * 2.0 - 1.0)
+        return [float(v) for v in values]
+
+    def embed(self, text: str) -> list[float]:
+        """Return a single embedding vector for the given text.
+
+        Checks the local file cache first; on miss, generates the embedding
+        via the model (or fallback) and persists it to the cache.
+
+        Args:
+            text: The input text to embed.
+
+        Returns:
+            A list of floats representing the embedding vector.
+            Returns an empty list if embeddings are disabled.
+
+        Example:
+            >>> embedder = HuggingFaceEmbedder(EmbeddingConfig(enabled=True))
+            >>> vec = embedder.embed("Acme Corporation")
+            >>> assert len(vec) > 0
+        """
+        if not self.config.enabled:
+            return []
+
+        cache_file = self._cache_path(text)
+        if cache_file.exists():
+            return json.loads(cache_file.read_text("utf-8"))
+
+        model = self._load_model()
+        if model is not None:
+            vector = model.encode(
+                text,
+                normalize_embeddings=self.config.normalize_embeddings,
+                batch_size=self.config.batch_size,
+                convert_to_numpy=True,
+            )
+            # Handle both numpy arrays (real model) and plain lists (test fakes)
+            raw = vector.tolist() if hasattr(vector, "tolist") else list(vector)
+            # Unwrap batch dimension: single-string encode on some backends returns [[...]]
+            if raw and isinstance(raw[0], (list, tuple)):
+                raw = raw[0]
+            embedding = [float(v) for v in raw]
+        else:
+            embedding = self._fallback_embedding(text)
+
+        cache_file.write_text(json.dumps(embedding), encoding="utf-8")
+        return embedding
+
+    def embed_many(self, texts: Iterable[str]) -> list[list[float]]:
+        """Return embedding vectors for multiple texts.
+
+        Currently iterates and caches individually. Batch encoding is used
+        at the model level but caching is per-text.
+
+        Args:
+            texts: An iterable of input strings.
+
+        Returns:
+            A list of embedding vectors, one per input text.
+        """
+        return [self.embed(text) for text in texts]
+
+
+def create_embedder(config: EmbeddingConfig | None = None) -> HuggingFaceEmbedder:
+    """Factory function to create a configured HuggingFaceEmbedder instance.
+
+    Args:
+        config: Embedding configuration. If None, uses EmbeddingConfig defaults.
+
+    Returns:
+        A ready-to-use HuggingFaceEmbedder instance.
+
+    Example:
+        >>> embedder = create_embedder(EmbeddingConfig(enabled=True))
+        >>> vec = embedder.embed("test")
+    """
+    return HuggingFaceEmbedder(config)

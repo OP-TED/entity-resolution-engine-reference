@@ -2,13 +2,40 @@
 Configuration Module
 ====================
 
-Loads and validates ERE configuration from a YAML file.
-Provides typed access to all configuration sections via Pydantic models.
+Loads and validates ERE service configuration from a YAML file, providing
+typed access to all configuration sections via Pydantic models with sensible
+defaults.
+
+Features:
+    - YAML-based configuration with full Pydantic validation
+    - Environment variable overrides for container/CI deployments
+    - Sensible defaults for every parameter (zero-config startup)
+    - Type-safe access to messaging, storage, clustering, embedding, and logging settings
+    - Support for multiple storage backends (InMemory, MongoDB, PostgreSQL + pgvector)
+    - Support for multiple messaging backends (InMemory, Redis)
 
 Usage:
     from ere.config import load_config
+
+    # Load from a specific YAML file
     config = load_config("config/ere_config.yaml")
     print(config.clustering.similarity_threshold)
+
+    # Use defaults (no file needed)
+    config = load_config()
+
+Dependencies:
+    - pydantic: Provides runtime validation, default values, and serialization
+      for all configuration sections. Chosen for its ergonomic API and strong
+      typing support over alternatives like dataclasses or attrs.
+    - PyYAML: Parses YAML configuration files. YAML is preferred over JSON/TOML
+      for human-readable, comment-friendly configuration in research prototypes.
+
+Architecture:
+    The module follows the **Configuration as Code** pattern: all runtime behavior
+    is driven by a single EREConfig root model, loaded once at startup and passed
+    through the dependency chain. Environment variable overrides provide a layer of
+    deployment flexibility without requiring separate config files per environment.
 """
 
 import os
@@ -23,7 +50,18 @@ from pydantic import BaseModel, Field
 
 
 class ServiceConfig(BaseModel):
-    """Identity and capability declaration for this ERE instance."""
+    """Identity and capability declaration for this ERE instance.
+
+    Defines the service name, version, and the set of entity types this
+    instance is configured to resolve. The supported entity types list is
+    checked at request time — mentions with types not in this list are
+    rejected with an UnsupportedEntityTypeError.
+
+    Design Rationale:
+        Separating service identity from runtime behavior allows multiple
+        ERE instances to coexist with different capabilities (e.g., one
+        handles organizations, another handles persons).
+    """
 
     name: str = "ere-prototype"
     version: str = "0.1.0"
@@ -33,7 +71,16 @@ class ServiceConfig(BaseModel):
 
 
 class RedisConnectionConfig(BaseModel):
-    """Redis connection parameters."""
+    """Redis connection parameters for the messaging transport layer.
+
+    Defines host, port, authentication, and channel names for the Redis-based
+    message broker. Channel names use the ``ere:`` namespace prefix by default.
+
+    Thread Safety:
+        This is a pure data class (Pydantic model) and is safe to share
+        across threads. The actual Redis connection is managed by the
+        RedisBroker class.
+    """
 
     host: str = "localhost"
     port: int = 6379
@@ -44,7 +91,17 @@ class RedisConnectionConfig(BaseModel):
 
 
 class MessagingConfig(BaseModel):
-    """Messaging/transport layer configuration."""
+    """Messaging/transport layer configuration.
+
+    Selects between an in-memory broker (for testing/single-process use)
+    and a Redis broker (for distributed deployments). The poll_timeout
+    controls BLPOP blocking duration on the Redis consumer.
+
+    Design Rationale:
+        The backend abstraction allows integration tests to run without
+        external infrastructure while production uses Redis for decoupled
+        communication between the ERE client and service.
+    """
 
     backend: str = "in_memory"  # "redis" or "in_memory"
     redis: RedisConnectionConfig = Field(default_factory=RedisConnectionConfig)
@@ -52,7 +109,28 @@ class MessagingConfig(BaseModel):
 
 
 class ClusteringConfig(BaseModel):
-    """Parameters controlling the clustering/resolution algorithm."""
+    """Parameters controlling the clustering/resolution algorithm.
+
+    These thresholds and limits govern how the ResolutionEngine decides
+    whether an entity mention should join an existing cluster or start a
+    new singleton cluster.
+
+    Design Rationale:
+        Exposing these as configuration allows experimentation with
+        different threshold values without code changes — essential
+        for the research prototype workflow where parameters are tuned
+        iteratively based on evaluation results.
+
+    Args (Fields):
+        similarity_threshold: Minimum pairwise similarity score required
+            for an entity to be assigned to an existing cluster.
+        confidence_threshold: Minimum confidence required for a cluster
+            to appear in the response candidate list.
+        max_candidates: Maximum number of candidate clusters returned
+            in a resolution response.
+        similarity_algorithm: Which similarity function to use. One of
+            "cosine", "jaccard", or "levenshtein".
+    """
 
     similarity_threshold: float = Field(
         default=0.75, ge=0.0, le=1.0, description="Minimum similarity to join a cluster"
@@ -69,13 +147,21 @@ class ClusteringConfig(BaseModel):
 
 
 class StorageMongoConfig(BaseModel):
-    """
-    MongoDB storage backend parameters.
+    """MongoDB storage backend parameters.
 
-    Note on licensing: MongoDB 8.x is licensed under SSPL (Server Side Public License).
-    The SSPL is not an OSI-approved open-source license. If SSPL is a concern for your
-    deployment, consider using FerretDB (Apache 2.0 licensed) as a drop-in replacement.
-    FerretDB support is on the roadmap.
+    Configures the connection to a MongoDB instance for persistent entity
+    and cluster storage with vector similarity search via Atlas Vector Search.
+
+    Note on Licensing:
+        MongoDB 8.x is licensed under SSPL (Server Side Public License).
+        The SSPL is not an OSI-approved open-source license. If SSPL is a
+        concern for your deployment, consider using FerretDB (Apache 2.0
+        licensed) as a drop-in replacement. FerretDB support is on the roadmap.
+
+    Design Rationale:
+        MongoDB's flexible document model maps naturally to the entity/cluster
+        domain objects without requiring schema migrations. Atlas Vector Search
+        enables semantic similarity queries directly within the database layer.
     """
 
     uri: str = Field(
@@ -89,14 +175,30 @@ class StorageMongoConfig(BaseModel):
     # Collection names
     entities_collection: str = "entities"
     clusters_collection: str = "clusters"
+    # Embedding vector dimension for Atlas Vector Search index definitions.
+    # Must match the output dimension of the configured embedding model.
+    # Common values: 384 (all-MiniLM-L6-v2), 768 (all-mpnet-base-v2).
+    vector_dimension: int = Field(
+        default=384,
+        description="Dimension of embedding vectors (must match the embedding model output)",
+    )
 
 
 class StoragePostgresConfig(BaseModel):
-    """
-    PostgreSQL + pgvector storage backend parameters.
+    """PostgreSQL + pgvector storage backend parameters.
 
-    Uses pgvector extension for efficient vector similarity search.
-    Requires PostgreSQL 15+ with the pgvector extension installed.
+    Configures the connection to a PostgreSQL instance with the pgvector
+    extension for efficient approximate nearest neighbor (ANN) vector
+    similarity search using HNSW indexes.
+
+    Requirements:
+        - PostgreSQL 15+ with the pgvector extension installed
+        - HNSW index is created automatically on first use
+
+    Design Rationale:
+        PostgreSQL with pgvector provides a single-database solution for both
+        relational entity/cluster storage and vector similarity search,
+        simplifying deployment compared to a separate vector database.
     """
 
     host: str = "localhost"
@@ -114,13 +216,20 @@ class StoragePostgresConfig(BaseModel):
 
 
 class StorageConfig(BaseModel):
-    """
-    Cluster and entity persistence configuration.
+    """Cluster and entity persistence configuration.
+
+    Selects the active storage backend and provides backend-specific
+    parameters for MongoDB and PostgreSQL.
 
     Supported backends:
-        - "in_memory": Fast, no persistence (testing/development)
-        - "mongodb": MongoDB 8.x document store (SSPL licensed)
-        - "postgres": PostgreSQL + pgvector for vector similarity search
+        - ``"in_memory"``: Fast, no persistence (testing/development)
+        - ``"mongodb"``: MongoDB 8.x document store (SSPL licensed)
+        - ``"postgres"``: PostgreSQL + pgvector for vector similarity search
+
+    Design Rationale:
+        The backend abstraction (Strategy pattern) allows swapping persistence
+        without modifying business logic. InMemory enables fast unit testing,
+        while MongoDB and PostgreSQL cover different deployment preferences.
     """
 
     backend: str = "in_memory"  # "in_memory", "mongodb", "postgres"
@@ -128,8 +237,43 @@ class StorageConfig(BaseModel):
     postgres: StoragePostgresConfig = Field(default_factory=StoragePostgresConfig)
 
 
+class EmbeddingConfig(BaseModel):
+    """Configuration for text embedding generation.
+
+    Controls whether Hugging Face sentence-transformer models are used to
+    produce vector embeddings of entity content. When disabled, the service
+    falls back to text-based similarity algorithms only.
+
+    Design Rationale:
+        Embedding generation is optional because the sentence-transformers
+        library has heavy dependencies (PyTorch/ONNX). Disabling embeddings
+        by default allows lightweight development setups while still
+        supporting semantic similarity in production.
+    """
+
+    enabled: bool = Field(default=False, description="Enable Hugging Face embeddings")
+    model_name: str = Field(
+        default="sentence-transformers/all-MiniLM-L6-v2",
+        description="Model name to use for embeddings",
+    )
+    cache_dir: str = Field(default=".cache/embeddings", description="Local cache path")
+    normalize_embeddings: bool = Field(default=True, description="Normalize embedding vectors")
+    batch_size: int = Field(default=32, ge=1, description="Batch size for encoding")
+    device: str | None = Field(default=None, description="cpu/cuda override")
+
+
 class LoggingConfig(BaseModel):
-    """Logging configuration."""
+    """Logging configuration for the ERE service.
+
+    Controls log level, format, and traffic payload logging. Traffic logging
+    captures full JSON payloads of incoming requests and outgoing responses,
+    which is invaluable for debugging resolution behavior in development.
+
+    Design Rationale:
+        Traffic payload logging is enabled by default for the prototype to
+        aid development debugging. The max_content_length truncation prevents
+        log files from growing excessively with large entity content.
+    """
 
     level: str = "INFO"
     format: str = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
@@ -144,24 +288,48 @@ class LoggingConfig(BaseModel):
 
 
 class LimitsConfig(BaseModel):
-    """Operational limits to protect the service."""
+    """Operational limits to protect the service from abuse or overload.
+
+    Defines hard limits on request content size and processing time. Requests
+    exceeding these limits are rejected with appropriate error responses
+    (ContentTooLargeError or processing timeout).
+
+    Design Rationale:
+        Explicit limits prevent unbounded resource consumption from malformed
+        or oversized requests, which is important even in a prototype to
+        maintain predictable behavior during evaluation runs.
+    """
 
     max_content_size: int = Field(default=1048576, description="Max content size in bytes")
     processing_timeout: int = Field(default=25, description="Processing timeout in seconds")
 
 
 class EREConfig(BaseModel):
-    """
-    Root configuration model for the ERE prototype.
+    """Root configuration model for the ERE prototype.
 
-    All sections are optional and fall back to sensible defaults,
-    allowing minimal configuration files for simple deployments.
+    Aggregates all configuration sections into a single validated object.
+    All sections are optional and fall back to sensible defaults, allowing
+    minimal configuration files for simple deployments.
+
+    Design Rationale:
+        A single root model ensures configuration is validated holistically
+        at startup rather than failing at runtime when a specific section is
+        first accessed. This follows the **Fail Fast** principle.
+
+    Example:
+        >>> from ere.config import load_config
+        >>> config = load_config("config/ere_config.yaml")
+        >>> config.clustering.similarity_threshold
+        0.75
+        >>> config.storage.backend
+        'in_memory'
     """
 
     service: ServiceConfig = Field(default_factory=ServiceConfig)
     messaging: MessagingConfig = Field(default_factory=MessagingConfig)
     clustering: ClusteringConfig = Field(default_factory=ClusteringConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
+    embedding: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     limits: LimitsConfig = Field(default_factory=LimitsConfig)
 
@@ -170,19 +338,33 @@ class EREConfig(BaseModel):
 
 
 def load_config(path: Optional[str | Path] = None) -> EREConfig:
-    """
-    Load ERE configuration from a YAML file.
+    """Load ERE configuration from a YAML file with environment variable overrides.
+
+    Reads the specified YAML file, validates all values via Pydantic, and then
+    applies environment variable overrides for deployment flexibility. If no
+    path is provided, returns a fully-defaulted configuration.
 
     Args:
         path: Path to the YAML config file. If None, returns default config.
+            Accepts both string paths and pathlib.Path objects.
 
     Returns:
-        Validated EREConfig instance.
+        A fully validated EREConfig instance with all sections populated.
 
     Raises:
         FileNotFoundError: If the specified config file does not exist.
-        yaml.YAMLError: If the file contains invalid YAML.
-        pydantic.ValidationError: If values fail validation constraints.
+        yaml.YAMLError: If the file contains invalid YAML syntax.
+        pydantic.ValidationError: If values fail validation constraints
+            (e.g., similarity_threshold outside [0, 1]).
+
+    Example:
+        >>> config = load_config("config/ere_config.yaml")
+        >>> config.service.name
+        'ere-prototype'
+
+        >>> config = load_config()  # All defaults
+        >>> config.messaging.backend
+        'in_memory'
     """
     if path is None:
         return EREConfig()
@@ -196,8 +378,12 @@ def load_config(path: Optional[str | Path] = None) -> EREConfig:
 
     config = EREConfig.model_validate(raw)
 
-    # Allow container/runtime overrides for Redis connectivity without
-    # requiring a separate YAML file for every deployment target.
+    # ── Environment variable overrides ──────────────────────────────────────
+    # Allow container/runtime overrides for Redis and MongoDB connectivity
+    # without requiring a separate YAML file for every deployment target.
+    # This is a common pattern in containerized services where connection
+    # details are injected via environment (e.g., Docker Compose, Kubernetes).
+
     redis_host = os.getenv("ERE_REDIS_HOST")
     if redis_host:
         config.messaging.redis.host = redis_host

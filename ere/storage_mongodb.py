@@ -87,34 +87,97 @@ class MongoDBStorage(StorageBackend):
 
     def _ensure_indexes(self) -> None:
         """
-        Create indexes on collections for efficient lookups.
+        Create B-tree and vector search indexes on collections.
 
-        Entity index: unique compound index on the identification triad.
-        Cluster indexes: unique on cluster_id, secondary on entity_type.
+        B-tree indexes:
+            - entity_triad_unique: unique compound on (source_id, request_id, entity_type)
+            - cluster_id_unique: unique on cluster_id
+            - cluster_entity_type: filter on entity_type
+
+        Vector search indexes (MongoDB 8.0+ / Atlas):
+            - entity_embedding_vector_search on entities.embedding
+            - cluster_embedding_vector_search on clusters.embedding
+
+        Vector search indexes are created with a graceful fallback — if the deployment
+        does not support Atlas Vector Search (community MongoDB without mongot), a
+        warning is logged and the service continues using in-memory cosine similarity.
         """
-        # Unique index on entity triad — prevents duplicate entities
+        # ── B-tree indexes ────────────────────────────────────────────────────
         self._entities.create_index(
             [("source_id", 1), ("request_id", 1), ("entity_type", 1)],
             unique=True,
             name="entity_triad_unique",
         )
-
-        # Unique index on cluster_id
         self._clusters.create_index(
             [("cluster_id", 1)],
             unique=True,
             name="cluster_id_unique",
         )
-
-        # Secondary index on entity_type for filtered queries
         self._clusters.create_index(
             [("entity_type", 1)],
             name="cluster_entity_type",
         )
 
+        # ── Atlas Vector Search indexes (MongoDB 8.0+) ────────────────────────
+        # These enable $vectorSearch queries with HNSW-backed ANN search.
+        # The index definition includes a "filter" field on entity_type so that
+        # $vectorSearch can pre-filter by entity type without a post-filter scan.
+        self._create_vector_index(
+            self._entities,
+            name="entity_embedding_vector_search",
+        )
+        self._create_vector_index(
+            self._clusters,
+            name="cluster_embedding_vector_search",
+        )
+
+    def _create_vector_index(self, collection, *, name: str) -> None:
+        """
+        Create an Atlas Vector Search index on a collection's embedding field.
+
+        Silently skips if the deployment does not support Atlas Vector Search
+        (standard community MongoDB without the Atlas Search engine running).
+        """
+        try:
+            from pymongo.operations import SearchIndexModel
+
+            model = SearchIndexModel(
+                definition={
+                    "fields": [
+                        {
+                            "type": "vector",
+                            "path": "embedding",
+                            "numDimensions": self._config.vector_dimension,
+                            "similarity": "cosine",
+                        },
+                        {
+                            "type": "filter",
+                            "path": "entity_type",
+                        },
+                    ]
+                },
+                name=name,
+                type="vectorSearch",
+            )
+            collection.create_search_index(model)
+            logger.info("Atlas Vector Search index '%s' created on %s", name, collection.name)
+        except Exception as exc:
+            # Index already exists → ignore; unsupported deployment → warn and continue
+            msg = str(exc).lower()
+            if "already exists" in msg or getattr(exc, "code", None) in (85, 68):
+                logger.debug("Vector search index '%s' already exists, skipping", name)
+            else:
+                logger.warning(
+                    "Vector search index '%s' not created — $vectorSearch will fall back "
+                    "to in-memory cosine similarity. Requires MongoDB Atlas or a self-managed "
+                    "deployment with Atlas Search (mongot). Error: %s",
+                    name,
+                    exc,
+                )
+
     def store_entity(self, entity: StoredEntity) -> None:
         """
-        Persist an entity mention as a MongoDB document.
+        Persist an entity mention as a MongoDB document, including embedding when present.
 
         Uses upsert to handle idempotent re-submissions gracefully.
         """
@@ -126,6 +189,7 @@ class MongoDBStorage(StorageBackend):
             "content_type": entity.content_type,
             "cluster_id": entity.cluster_id,
             "parsed_representation": entity.parsed_representation,
+            "embedding": entity.embedding,
         }
 
         # Upsert: insert or update if the triad already exists
@@ -184,12 +248,14 @@ class MongoDBStorage(StorageBackend):
         Create a new cluster document in MongoDB.
 
         Members are stored as embedded documents within the cluster.
+        The embedding is included in the initial insert — no separate update needed.
         """
         doc = {
             "cluster_id": cluster.cluster_id,
             "entity_type": cluster.entity_type,
             "representative_content": cluster.representative_content,
             "members": [self._entity_to_doc(m) for m in cluster.members],
+            "embedding": cluster.embedding,
         }
 
         self._clusters.insert_one(doc)
@@ -216,6 +282,108 @@ class MongoDBStorage(StorageBackend):
         entity.cluster_id = cluster_id
         self.store_entity(entity)
 
+    def store_cluster_embedding(self, cluster_id: str, embedding: list[float]) -> None:
+        """Store or update the vector embedding for a cluster document."""
+        result = self._clusters.update_one(
+            {"cluster_id": cluster_id},
+            {"$set": {"embedding": embedding}},
+        )
+        if result.matched_count == 0:
+            raise ValueError(f"Cluster not found: {cluster_id}")
+
+    def find_similar_clusters(
+        self,
+        embedding: list[float],
+        entity_type: str,
+        limit: int = 5,
+        exclude_ids: Optional[list[str]] = None,
+    ) -> list[tuple[str, float]]:
+        """
+        Find clusters most similar to the given embedding vector.
+
+        Attempts Atlas Vector Search ($vectorSearch) first — available on MongoDB
+        Atlas and self-managed 8.0+ deployments with Atlas Search (mongot).
+        Falls back to an in-memory cosine scan if $vectorSearch is unavailable,
+        which is correct but slower for large collections.
+
+        Args:
+            embedding: Query vector (must match configured vector_dimension).
+            entity_type: Filter clusters by entity type.
+            limit: Maximum number of results.
+            exclude_ids: Cluster IDs to exclude from results.
+
+        Returns:
+            List of (cluster_id, similarity_score) tuples, ordered best-first.
+        """
+        exclude_ids = exclude_ids or []
+
+        try:
+            pipeline = [
+                {
+                    "$vectorSearch": {
+                        "index": "cluster_embedding_vector_search",
+                        "path": "embedding",
+                        "queryVector": embedding,
+                        # numCandidates must be >= limit; 20× gives good recall on small datasets
+                        "numCandidates": max(limit * 20, 100),
+                        # Over-fetch to absorb the excluded IDs we filter out below
+                        "limit": limit + len(exclude_ids),
+                        "filter": {"entity_type": entity_type},
+                    }
+                },
+                {
+                    "$project": {
+                        "cluster_id": 1,
+                        "score": {"$meta": "vectorSearchScore"},
+                        "_id": 0,
+                    }
+                },
+            ]
+            results = list(self._clusters.aggregate(pipeline))
+            return [
+                (r["cluster_id"], float(r["score"]))
+                for r in results
+                if r["cluster_id"] not in exclude_ids
+            ][:limit]
+
+        except Exception as exc:
+            logger.debug(
+                "$vectorSearch unavailable, falling back to in-memory cosine similarity: %s", exc
+            )
+            return self._find_similar_clusters_fallback(embedding, entity_type, limit, exclude_ids)
+
+    def _find_similar_clusters_fallback(
+        self,
+        embedding: list[float],
+        entity_type: str,
+        limit: int,
+        exclude_ids: list[str],
+    ) -> list[tuple[str, float]]:
+        """In-memory cosine similarity scan — used when $vectorSearch is unavailable."""
+        cursor = self._clusters.find(
+            {"entity_type": entity_type, "embedding": {"$exists": True, "$ne": None}},
+            {"cluster_id": 1, "embedding": 1, "_id": 0},
+        )
+        scored: list[tuple[str, float]] = []
+        for doc in cursor:
+            if doc["cluster_id"] in exclude_ids:
+                continue
+            cluster_vec = doc.get("embedding")
+            if not cluster_vec:
+                continue
+            scored.append((doc["cluster_id"], self._cosine_similarity(embedding, cluster_vec)))
+        scored.sort(key=lambda x: x[1], reverse=True)
+        return scored[:limit]
+
+    @staticmethod
+    def _cosine_similarity(a: list[float], b: list[float]) -> float:
+        dot = sum(x * y for x, y in zip(a, b))
+        norm_a = sum(x * x for x in a) ** 0.5
+        norm_b = sum(x * x for x in b) ** 0.5
+        if norm_a == 0.0 or norm_b == 0.0:
+            return 0.0
+        return dot / (norm_a * norm_b)
+
     def clear_all(self) -> None:
         """
         Remove all stored data (used for rebuild operations).
@@ -239,6 +407,7 @@ class MongoDBStorage(StorageBackend):
             "content_type": entity.content_type,
             "cluster_id": entity.cluster_id,
             "parsed_representation": entity.parsed_representation,
+            "embedding": entity.embedding,
         }
 
     @staticmethod
@@ -252,6 +421,7 @@ class MongoDBStorage(StorageBackend):
             content_type=doc["content_type"],
             cluster_id=doc.get("cluster_id"),
             parsed_representation=doc.get("parsed_representation"),
+            embedding=doc.get("embedding"),
         )
 
     def _doc_to_cluster(self, doc: dict) -> Cluster:
@@ -262,4 +432,5 @@ class MongoDBStorage(StorageBackend):
             entity_type=doc["entity_type"],
             members=members,
             representative_content=doc.get("representative_content"),
+            embedding=doc.get("embedding"),
         )

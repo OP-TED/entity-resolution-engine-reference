@@ -6,6 +6,83 @@ This template provides a working skeleton for building conformant ERE implementa
 
 ## Architecture
 
+The ERE Service is composed of loosely-coupled components, each with a single responsibility:
+
+```mermaid
+graph TB
+    subgraph ERE Service
+        Main[main.py<br/>Entry Point]
+        Config[config.py<br/>YAML Config]
+        Service[service.py<br/>Orchestrator]
+        Engine[engine.py<br/>Resolution Logic]
+        Messaging[messaging.py<br/>Transport Layer]
+        Storage[storage.py<br/>Persistence Interface]
+        Embedder[embedder.py<br/>Text Embeddings]
+        Traffic[traffic.py<br/>Traffic Logger]
+        Models[models.py<br/>Pydantic Models]
+    end
+
+    subgraph Storage Backends
+        InMemory[InMemoryStorage]
+        MongoDB[MongoDBStorage]
+        Postgres[PostgresStorage + pgvector]
+    end
+
+    subgraph Messaging Backends
+        InMemBroker[InMemoryBroker]
+        RedisBroker[RedisBroker]
+    end
+
+    Main --> Config
+    Main --> Service
+    Service --> Engine
+    Service --> Messaging
+    Service --> Traffic
+    Engine --> Storage
+    Engine --> Embedder
+    Storage --> InMemory
+    Storage --> MongoDB
+    Storage --> Postgres
+    Messaging --> InMemBroker
+    Messaging --> RedisBroker
+```
+
+### Resolution Request Flow
+
+The primary message flow shows an end-to-end resolution from client through the service:
+
+```mermaid
+sequenceDiagram
+    participant Client as ERE Client (CLI)
+    participant Redis as Redis Broker
+    participant Service as EREService
+    participant Engine as ResolutionEngine
+    participant Storage as StorageBackend
+    participant Embedder as HuggingFaceEmbedder
+
+    Client->>Redis: RPUSH ere:requests (JSON)
+    Redis-->>Service: BLPOP ere:requests
+    Service->>Service: _validate_request()
+    Service->>Engine: resolve(entity_mention, proposed, excluded)
+    Engine->>Embedder: embed(content)
+    Embedder-->>Engine: vector[384]
+    Engine->>Storage: get_all_clusters(entity_type)
+    Storage-->>Engine: existing_clusters[]
+    loop For each cluster
+        Engine->>Engine: compute_similarity(content, representative)
+    end
+    alt similarity >= threshold
+        Engine->>Storage: store_entity + add_entity_to_cluster
+    else new singleton
+        Engine->>Storage: store_entity + create_cluster
+    end
+    Engine-->>Service: ResolutionResult(candidates)
+    Service->>Redis: RPUSH ere:responses (JSON)
+    Redis-->>Client: BLPOP ere:responses
+```
+
+> For the full set of diagrams (error handling, CLI interactions, storage operations, messaging layer), see [docs/sequence-diagrams.md](docs/sequence-diagrams.md).
+
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │                             ERE Service                                      │
@@ -19,6 +96,17 @@ This template provides a working skeleton for building conformant ERE implementa
 │          │              │              │   pgvector      │                   │
 └──────────┴──────────────┴──────────────┴─────────────────┴───────────────────┘
 ```
+
+## Documentation
+
+Detailed documentation is available in the [`docs/`](docs/) folder:
+
+| Document | Contents |
+|----------|----------|
+| [Architecture](docs/architecture.md) | Component diagram, deployment topology, data flow |
+| [Sequence Diagrams](docs/sequence-diagrams.md) | All runtime message flow diagrams (6 diagrams) |
+| [Class Diagrams](docs/class-diagrams.md) | UML class hierarchies for both packages |
+| [Development Guide](docs/development-guide.md) | Setup, testing, storage config, Docker patterns, troubleshooting |
 
 ## Modules
 
