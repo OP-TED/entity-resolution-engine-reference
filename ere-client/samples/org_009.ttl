@@ -2,10 +2,27 @@
 @prefix epo: <http://data.europa.eu/a4g/ontology#> .
 @prefix cccev: <https://data.europa.eu/m8g/> .
 @prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix locn: <http://www.w3.org/ns/locn#> .
 
 <http://data.europa.eu/a4g/resource/c901d234-5678-ef01-9012-3abcdef45678-09/Organization/ORG-0009>
     a org:Organization ;
-    epo:hasBuyerLegalType <http://publications.europa.eu/resource/authority/buyer-legal-type/eu-ins-bod-ag> ;
     epo:hasLegalName "EUROPEAN ENVIRONMENT AGENCY (EEA)"@en ;
+    epo:hasLegalIdentifier "30466575" ;
+    epo:hasBuyerLegalType <http://publications.europa.eu/resource/authority/buyer-legal-type/eu-ins-bod-ag> ;
     epo:hasMainActivity <http://publications.europa.eu/resource/authority/main-activity/env-pro> ;
-    adms:identifier <http://data.europa.eu/a4g/resource/c901d234-5678-ef01-9012-3abcdef45678-09/Identifier/ORG-0009> .
+    epo:hasPrimaryContactPoint <http://data.europa.eu/a4g/resource/c901d234-09/ContactPoint/CP-0009> ;
+    cccev:registeredAddress <http://data.europa.eu/a4g/resource/c901d234-09/Address/ADDR-0009> ;
+    adms:identifier <http://data.europa.eu/a4g/resource/c901d234-09/Identifier/ORG-0009> .
+
+<http://data.europa.eu/a4g/resource/c901d234-09/ContactPoint/CP-0009>
+    a epo:ContactPoint ;
+    cccev:email "procurement@eea.europa.eu" ;
+    cccev:telephone "0045 33 367100" .
+
+<http://data.europa.eu/a4g/resource/c901d234-09/Address/ADDR-0009>
+    a locn:Address ;
+    epo:hasCountryCode <http://publications.europa.eu/resource/authority/country/DNK> ;
+    epo:hasNutsCode <http://data.europa.eu/nuts/code/DK011> ;
+    locn:postCode "1050" ;
+    locn:postName "Copenhagen" ;
+    locn:fullAddress "Kongens Nytorv 6, Copenhagen, DK" .

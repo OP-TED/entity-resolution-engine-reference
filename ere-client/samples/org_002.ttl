@@ -2,11 +2,28 @@
 @prefix epo: <http://data.europa.eu/a4g/ontology#> .
 @prefix cccev: <https://data.europa.eu/m8g/> .
 @prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix locn: <http://www.w3.org/ns/locn#> .
 
 <http://data.europa.eu/a4g/resource/c782e5ab-3318-56gd-0697cc47c89e-02/Organization/ORG-0002>
     a org:Organization ;
-    epo:hasBuyerLegalType <http://publications.europa.eu/resource/authority/buyer-legal-type/body-pl> ;
     epo:hasLegalName "ENVIRONMENTAL PROTECTION AND ENERGY EFFICIENCY FUND"@en ,
                      "FONDO PER LA PROTEZIONE DELL'AMBIENTE E L'EFFICIENZA ENERGETICA"@it ;
+    epo:hasLegalIdentifier "HR-60753488862" ;
+    epo:hasBuyerLegalType <http://publications.europa.eu/resource/authority/buyer-legal-type/body-pl> ;
     epo:hasMainActivity <http://publications.europa.eu/resource/authority/main-activity/env-pro> ;
-    adms:identifier <http://data.europa.eu/a4g/resource/c782e5ab-3318-56gd-0697cc47c89e-02/Identifier/ORG-0002> .
+    epo:hasPrimaryContactPoint <http://data.europa.eu/a4g/resource/c782e5ab-02/ContactPoint/CP-0002> ;
+    cccev:registeredAddress <http://data.europa.eu/a4g/resource/c782e5ab-02/Address/ADDR-0002> ;
+    adms:identifier <http://data.europa.eu/a4g/resource/c782e5ab-02/Identifier/ORG-0002> .
+
+<http://data.europa.eu/a4g/resource/c782e5ab-02/ContactPoint/CP-0002>
+    a epo:ContactPoint ;
+    cccev:email "nabava@fzoeu.hr" ;
+    cccev:telephone "00385 1 539 1800" .
+
+<http://data.europa.eu/a4g/resource/c782e5ab-02/Address/ADDR-0002>
+    a locn:Address ;
+    epo:hasCountryCode <http://publications.europa.eu/resource/authority/country/HRV> ;
+    epo:hasNutsCode <http://data.europa.eu/nuts/code/HR050> ;
+    locn:postCode "10000" ;
+    locn:postName "Zagreb" ;
+    locn:fullAddress "Radnicka cesta 80, 10000 Zagreb, HR" .
