@@ -46,6 +46,8 @@ from ere.config import load_config
 from ere.embedder import create_embedder
 from ere.engine import ResolutionEngine
 from ere.messaging import create_broker
+from ere.property_extraction import PropertyExtractionPipeline
+from ere.rdf_parser import RDFParser
 from ere.service import EREService
 from ere.storage import create_storage
 
@@ -110,6 +112,12 @@ def _print_banner(config) -> None:
     {DIM}requests  → {config.messaging.redis.request_channel}{RESET}
     {DIM}responses ← {config.messaging.redis.response_channel}{RESET}"""
 
+    # Show property extraction info
+    if config.property_extraction.entity_types:
+        banner += f"\n\n{YELLOW}  Property extraction:{RESET}"
+        for et, props in config.property_extraction.entity_types.items():
+            banner += f"\n    • {et} ({len(props)} properties)"
+
     banner += f"\n\n{DIM}  Press Ctrl+C to stop.{RESET}\n"
 
     print(banner)
@@ -165,7 +173,35 @@ def main() -> None:
     storage = create_storage(config.storage)
     broker = create_broker(config.messaging)
     embedder = create_embedder(config.embedding) if config.embedding.enabled else None
-    engine = ResolutionEngine(config=config.clustering, storage=storage, embedder=embedder)
+
+    # Build property extraction pipeline registry
+    property_pipelines: dict[str, PropertyExtractionPipeline] = {}
+    if config.property_extraction.entity_types:
+        if embedder is None:
+            logger.warning(
+                "Property extraction is configured but embeddings are disabled. "
+                "Skipping pipeline creation — full-content comparison will be used."
+            )
+        else:
+            parser = RDFParser()
+            for entity_type_uri, properties in config.property_extraction.entity_types.items():
+                property_pipelines[entity_type_uri] = PropertyExtractionPipeline(
+                    properties=properties,
+                    embedder=embedder,
+                    parser=parser,
+                )
+                logger.info(
+                    "Created property extraction pipeline for '%s' with %d properties",
+                    entity_type_uri,
+                    len(properties),
+                )
+
+    engine = ResolutionEngine(
+        config=config.clustering,
+        storage=storage,
+        embedder=embedder,
+        property_pipelines=property_pipelines if property_pipelines else None,
+    )
     service = EREService(config=config, engine=engine, broker=broker, storage=storage)
 
     # Register signal handlers for graceful shutdown

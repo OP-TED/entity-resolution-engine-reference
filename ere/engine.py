@@ -55,6 +55,7 @@ from ere.storage import Cluster, StorageBackend, StoredEntity
 
 if TYPE_CHECKING:
     from ere.embedder import HuggingFaceEmbedder
+    from ere.property_extraction import PropertyExtractionPipeline
 
 logger = logging.getLogger(__name__)
 
@@ -249,6 +250,7 @@ class ResolutionEngine:
         config: ClusteringConfig,
         storage: StorageBackend,
         embedder: "HuggingFaceEmbedder | None" = None,
+        property_pipelines: "dict[str, PropertyExtractionPipeline] | None" = None,
     ):
         """
         Initialize the resolution engine.
@@ -257,10 +259,15 @@ class ResolutionEngine:
             config: Clustering configuration parameters.
             storage: Backend for persisting clusters and entities.
             embedder: Optional embedder for generating and storing cluster embeddings.
+            property_pipelines: Optional mapping from entity_type_uri to
+                PropertyExtractionPipeline. When present, TTL content for
+                matching entity types is processed through the pipeline
+                instead of full-content embedding.
         """
         self._config = config
         self._storage = storage
         self._embedder = embedder
+        self._property_pipelines = property_pipelines or {}
         self._similarity = create_similarity_algorithm(config.similarity_algorithm)
 
     def resolve(
@@ -292,8 +299,25 @@ class ResolutionEngine:
         content = entity_mention.content
         excluded = set(excluded_cluster_ids or [])
 
-        # Generate embedding once — reused for both entity and cluster storage
-        embedding = self._embedder.embed(content) if self._embedder else None
+        # Generate embedding — use property pipeline for TTL content if available
+        embedding = None
+        if (
+            entity_mention.content_type == "text/turtle"
+            and entity_type in self._property_pipelines
+        ):
+            pipeline = self._property_pipelines[entity_type]
+            embedding = pipeline.extract_and_embed(content)
+            if embedding is None:
+                # Fallback: pipeline returned None (no properties extracted)
+                logger.info(
+                    "Property pipeline returned None for %s/%s, falling back to full-content embedding",
+                    entity_mention.identifier.source_id,
+                    entity_mention.identifier.request_id,
+                )
+                embedding = self._embedder.embed(content) if self._embedder else None
+        else:
+            # Non-TTL content or no pipeline configured: use full-content embedding
+            embedding = self._embedder.embed(content) if self._embedder else None
 
         # Retrieve existing clusters for this entity type
         existing_clusters = self._storage.get_all_clusters(entity_type=entity_type)

@@ -131,3 +131,51 @@ limits:
   # Request processing timeout in seconds.
   # If resolution takes longer than this, the request may be abandoned.
   processing_timeout: 30
+
+# ─── Property Extraction ────────────────────────────────────────────────────
+# Defines how to extract structured properties from RDF/TTL entity content.
+# When configured for an entity type, the system parses TTL content, extracts
+# individual properties via XPath-like selectors, applies preprocessing filters,
+# embeds each property individually, and combines vectors using configured weights.
+#
+# Structure: mapping from entity type URI to a list of property definitions.
+# Each property definition has:
+#   - name:   Human-readable identifier (unique within entity type, max 128 chars)
+#   - xpath:  Selector path to locate the property in RDF (max 512 chars)
+#             Format: "prefix:Type/prefix:property"
+#             Full URIs in angle brackets also supported: "<http://...>/<http://...>"
+#             Supported prefixes: org, foaf, skos, rdfs, rdf, dc, dct, schema,
+#                                 vcard, owl, xsd
+#   - weight: Numeric weight (0 < weight <= 10) controlling importance in the
+#             final composite vector. Higher weight = more influence.
+#   - filter: Text preprocessing filter applied before embedding.
+#             Options:
+#               "uppercase" — convert all characters to uppercase
+#               "lowercase" — convert all characters to lowercase
+#               "trim" — remove leading/trailing whitespace
+#               "remove_special_characters" — NFKD normalize to ASCII, keep
+#                                             only alphanumeric and whitespace
+#
+# Behaviour notes:
+# - Multi-value properties are sorted lexicographically and joined with a space.
+# - Concatenated values exceeding 10,000 characters are truncated.
+# - Properties yielding empty strings after preprocessing are excluded.
+# - If ALL properties are empty/missing, the system falls back to embedding the
+#   full RDF/TTL content string directly.
+# - Duplicate property names within an entity type are rejected at startup.
+# - When no property_extraction section is present for a given entity type,
+#   the system falls back to embedding the full content string directly.
+property_extraction:
+  "http://www.w3.org/ns/org#Organization":
+    - name: "legal_name"
+      xpath: "org:Organization/org:legalName"
+      weight: 2.0
+      filter: "lowercase"
+    - name: "alternative_name"
+      xpath: "org:Organization/skos:altLabel"
+      weight: 1.0
+      filter: "trim"
+    - name: "identifier"
+      xpath: "org:Organization/org:identifier"
+      weight: 3.0
+      filter: "remove_special_characters"
