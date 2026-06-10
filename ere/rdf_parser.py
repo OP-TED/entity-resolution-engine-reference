@@ -25,6 +25,9 @@ Supported Prefixes:
     vcard: http://www.w3.org/2006/vcard/ns#
     owl:   http://www.w3.org/2002/07/owl#
     xsd:   http://www.w3.org/2001/XMLSchema#
+    epo:   http://data.europa.eu/a4g/ontology#
+    cccev: https://data.europa.eu/m8g/
+    adms:  http://www.w3.org/ns/adms#
 
 Usage:
     from ere.rdf_parser import RDFParser
@@ -52,6 +55,10 @@ KNOWN_PREFIXES: dict[str, Namespace] = {
     "org": Namespace("http://www.w3.org/ns/org#"),
     "schema": Namespace("http://schema.org/"),
     "vcard": Namespace("http://www.w3.org/2006/vcard/ns#"),
+    # EU eProcurement ontology prefixes
+    "epo": Namespace("http://data.europa.eu/a4g/ontology#"),
+    "cccev": Namespace("https://data.europa.eu/m8g/"),
+    "adms": Namespace("http://www.w3.org/ns/adms#"),
 }
 
 

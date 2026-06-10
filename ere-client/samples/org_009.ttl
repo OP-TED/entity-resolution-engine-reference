@@ -1,0 +1,11 @@
+@prefix org: <http://www.w3.org/ns/org#> .
+@prefix epo: <http://data.europa.eu/a4g/ontology#> .
+@prefix cccev: <https://data.europa.eu/m8g/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+
+<http://data.europa.eu/a4g/resource/c901d234-5678-ef01-9012-3abcdef45678-09/Organization/ORG-0009>
+    a org:Organization ;
+    epo:hasBuyerLegalType <http://publications.europa.eu/resource/authority/buyer-legal-type/eu-ins-bod-ag> ;
+    epo:hasLegalName "EUROPEAN ENVIRONMENT AGENCY (EEA)"@en ;
+    epo:hasMainActivity <http://publications.europa.eu/resource/authority/main-activity/env-pro> ;
+    adms:identifier <http://data.europa.eu/a4g/resource/c901d234-5678-ef01-9012-3abcdef45678-09/Identifier/ORG-0009> .

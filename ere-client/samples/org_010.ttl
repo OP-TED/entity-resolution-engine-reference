@@ -1,0 +1,13 @@
+@prefix org: <http://www.w3.org/ns/org#> .
+@prefix epo: <http://data.europa.eu/a4g/ontology#> .
+@prefix cccev: <https://data.europa.eu/m8g/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+
+<http://data.europa.eu/a4g/resource/d012e345-6789-f012-0123-4abcdef56789-10/Organization/ORG-0010>
+    a org:Organization ;
+    epo:hasBuyerLegalType <http://publications.europa.eu/resource/authority/buyer-legal-type/body-pl> ;
+    epo:hasLegalName "ENVIRONMENTAL PROTECTION AND ENERGY EFFICIENCY FUND"@en ,
+                     "FOND ZA ZAŠTITU OKOLIŠA I ENERGETSKU UČINKOVITOST"@hr ,
+                     "FONDO PER LA PROTEZIONE AMBIENTALE"@it ;
+    epo:hasMainActivity <http://publications.europa.eu/resource/authority/main-activity/env-pro> ;
+    adms:identifier <http://data.europa.eu/a4g/resource/d012e345-6789-f012-0123-4abcdef56789-10/Identifier/ORG-0010> .

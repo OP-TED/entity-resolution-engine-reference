@@ -1,0 +1,11 @@
+@prefix org: <http://www.w3.org/ns/org#> .
+@prefix epo: <http://data.europa.eu/a4g/ontology#> .
+@prefix cccev: <https://data.europa.eu/m8g/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+
+<http://data.europa.eu/a4g/resource/e567f890-1234-abcd-5678-90abcdef1234-05/Organization/ORG-0005>
+    a org:Organization ;
+    epo:hasBuyerLegalType <http://publications.europa.eu/resource/authority/buyer-legal-type/body-pl> ;
+    epo:hasLegalName "CROATIAN WATERS - HRVATSKE VODE"@en ;
+    epo:hasMainActivity <http://publications.europa.eu/resource/authority/main-activity/water> ;
+    adms:identifier <http://data.europa.eu/a4g/resource/e567f890-1234-abcd-5678-90abcdef1234-05/Identifier/ORG-0005> .

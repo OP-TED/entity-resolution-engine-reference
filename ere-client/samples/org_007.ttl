@@ -1,0 +1,11 @@
+@prefix org: <http://www.w3.org/ns/org#> .
+@prefix epo: <http://data.europa.eu/a4g/ontology#> .
+@prefix cccev: <https://data.europa.eu/m8g/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+
+<http://data.europa.eu/a4g/resource/a789b012-3456-cdef-7890-1abcdef23456-07/Organization/ORG-0007>
+    a org:Organization ;
+    epo:hasBuyerLegalType <http://publications.europa.eu/resource/authority/buyer-legal-type/body-pl> ;
+    epo:hasLegalName "MINISTRY OF ECONOMY & SUSTAINABLE DEVELOPMENT"@en ;
+    epo:hasMainActivity <http://publications.europa.eu/resource/authority/main-activity/gen-pub> ;
+    adms:identifier <http://data.europa.eu/a4g/resource/a789b012-3456-cdef-7890-1abcdef23456-07/Identifier/ORG-0007> .

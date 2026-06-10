@@ -375,7 +375,8 @@ property_extraction:
         entity_types = config.property_extraction.entity_types
         assert "http://www.w3.org/ns/org#Organization" in entity_types
         props = entity_types["http://www.w3.org/ns/org#Organization"]
-        assert len(props) == 3
+        assert len(props) == 4
         assert props[0].name == "legal_name"
-        assert props[1].name == "alternative_name"
-        assert props[2].name == "identifier"
+        assert props[1].name == "buyer_legal_type"
+        assert props[2].name == "main_activity"
+        assert props[3].name == "identifier"

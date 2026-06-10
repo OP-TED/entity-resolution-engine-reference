@@ -228,6 +228,84 @@ def flush(ctx, channel):
 # ─── send-file command ───────────────────────────────────────────────────────
 
 
+@main.command("send-ttl")
+@click.argument("filepath", type=click.Path(exists=True))
+@click.option("--source-id", "-s", default=None, help="Source ID (overrides config default).")
+@click.option("--request-id", "-r", default=None, help="Request ID (auto-generated if omitted).")
+@click.option("--entity-type", "-t", default=None, help="Entity type URI (overrides config default).")
+@click.option("--no-wait", is_flag=True, help="Send without waiting for response.")
+@click.option("--timeout", "-w", default=None, type=int, help="Response timeout in seconds.")
+@click.pass_context
+def send_ttl(ctx, filepath, source_id, request_id, entity_type, no_wait, timeout):
+    """
+    Send an RDF/TTL file as a resolution request.
+
+    FILEPATH is the path to a Turtle (.ttl) file whose content will be
+    sent as the entity mention content with content_type "text/turtle".
+
+    Examples:
+
+        ere-client send-ttl samples/org_001.ttl
+
+        ere-client send-ttl -s TEDSWS -t "http://www.w3.org/ns/org#Organization" data/entity.ttl
+
+        ere-client send-ttl --no-wait samples/org_002.ttl
+    """
+    cfg = ctx.obj["config"]
+
+    # Read TTL content from file
+    path = Path(filepath)
+    ttl_content = path.read_text(encoding="utf-8")
+
+    if not ttl_content.strip():
+        console.print("[bold red]Error:[/] TTL file is empty.")
+        raise SystemExit(1)
+
+    # Build request
+    req_id = request_id or str(uuid.uuid4())[:12]
+    ere_request_id = f"{req_id}:01"
+
+    request_data = {
+        "type": "EntityMentionResolutionRequest",
+        "ere_request_id": ere_request_id,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "entity_mention": {
+            "identifiedBy": {
+                "source_id": source_id or cfg.defaults.source_id,
+                "request_id": req_id,
+                "entity_type": entity_type or cfg.defaults.entity_type,
+            },
+            "content_type": "text/turtle",
+            "content": ttl_content,
+        },
+    }
+
+    # Send
+    transport = RedisTransport(cfg.redis)
+    try:
+        transport.publish_request(request_data)
+        display_request_sent(request_data)
+
+        if no_wait:
+            console.print("[dim]Request sent (--no-wait: not waiting for response).[/]")
+            return
+
+        # Wait for response
+        wait_time = timeout or cfg.response.timeout
+        console.print(f"[dim]Waiting for response (timeout: {wait_time}s)...[/]")
+
+        response = transport.consume_response(timeout=wait_time)
+        if response is None:
+            console.print("[bold yellow]⏱ No response received within timeout.[/]")
+        else:
+            display_response(response)
+    finally:
+        transport.close()
+
+
+# ─── send-file command (JSON) ────────────────────────────────────────────────
+
+
 @main.command("send-file")
 @click.argument("filepath", type=click.Path(exists=True))
 @click.option("--no-wait", is_flag=True, help="Send without waiting for response.")

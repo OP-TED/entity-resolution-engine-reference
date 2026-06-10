@@ -168,14 +168,18 @@ limits:
 property_extraction:
   "http://www.w3.org/ns/org#Organization":
     - name: "legal_name"
-      xpath: "org:Organization/org:legalName"
-      weight: 2.0
+      xpath: "org:Organization/epo:hasLegalName"
+      weight: 3.0
       filter: "lowercase"
-    - name: "alternative_name"
-      xpath: "org:Organization/skos:altLabel"
+    - name: "buyer_legal_type"
+      xpath: "org:Organization/epo:hasBuyerLegalType"
       weight: 1.0
       filter: "trim"
+    - name: "main_activity"
+      xpath: "org:Organization/epo:hasMainActivity"
+      weight: 1.5
+      filter: "trim"
     - name: "identifier"
-      xpath: "org:Organization/org:identifier"
-      weight: 3.0
+      xpath: "org:Organization/adms:identifier"
+      weight: 2.0
       filter: "remove_special_characters"
