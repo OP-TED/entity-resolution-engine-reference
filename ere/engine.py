@@ -339,18 +339,26 @@ class ResolutionEngine:
         # Retrieve existing clusters for this entity type
         existing_clusters = self._storage.get_all_clusters(entity_type=entity_type)
 
-        # Compute similarity against each cluster
+        # Compute similarity against each cluster.
+        # Strategy: If both the incoming entity and the cluster have embeddings,
+        # use vector cosine similarity (semantic). Otherwise fall back to text-based
+        # similarity on the raw content strings.
         scored_clusters: list[tuple[Cluster, float]] = []
         for cluster in existing_clusters:
             # Skip excluded clusters (advisory)
             if cluster.cluster_id in excluded:
                 continue
 
-            representative = cluster.representative_content or ""
-            if not representative:
-                continue
+            # Prefer vector similarity when both embeddings are available
+            if embedding and cluster.embedding:
+                similarity = self._vector_cosine(embedding, cluster.embedding)
+            else:
+                # Fallback: text-based similarity on raw content
+                representative = cluster.representative_content or ""
+                if not representative:
+                    continue
+                similarity = self._similarity.compute(content, representative)
 
-            similarity = self._similarity.compute(content, representative)
             if similarity >= self._config.confidence_threshold:
                 scored_clusters.append((cluster, similarity))
 
@@ -358,10 +366,11 @@ class ResolutionEngine:
         scored_clusters.sort(key=lambda x: x[1], reverse=True)
 
         logger.info(
-            "engine-resolve SIMILARITY clusters_checked=%d above_threshold=%d best=%.4f",
+            "engine-resolve SIMILARITY clusters_checked=%d above_threshold=%d best=%.4f method=%s",
             len(existing_clusters),
             len(scored_clusters),
             scored_clusters[0][1] if scored_clusters else 0.0,
+            "vector_cosine" if embedding else "text_similarity",
         )
 
         # Determine if best match exceeds the clustering threshold
@@ -478,3 +487,23 @@ class ResolutionEngine:
         """
         composite = f"{identifier.source_id}{identifier.request_id}{identifier.entity_type}"
         return hashlib.sha256(composite.encode()).hexdigest()
+
+    @staticmethod
+    def _vector_cosine(a: list[float], b: list[float]) -> float:
+        """Compute cosine similarity between two embedding vectors.
+
+        Args:
+            a: First embedding vector.
+            b: Second embedding vector (same dimension as a).
+
+        Returns:
+            Cosine similarity in [0.0, 1.0] (clamped).
+        """
+        dot = sum(x * y for x, y in zip(a, b))
+        norm_a = sum(x * x for x in a) ** 0.5
+        norm_b = sum(x * x for x in b) ** 0.5
+        if norm_a == 0.0 or norm_b == 0.0:
+            return 0.0
+        score = dot / (norm_a * norm_b)
+        # Clamp to [0, 1] — negative cosine means very dissimilar
+        return max(0.0, min(1.0, score))
