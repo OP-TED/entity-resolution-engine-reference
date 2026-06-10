@@ -170,22 +170,44 @@ property_extraction:
     - name: "legal_name"
       xpath: "org:Organization/epo:hasLegalName"
       weight: 5.0
-      filter: ["trim", "uppercase", "strip_company_suffixes"]
+      filter: ["trim", "uppercase", "strip_company_suffixes", "strip_dots"]
 
     - name: "legal_identifier"
       xpath: "org:Organization/epo:hasLegalIdentifier"
       weight: 4.0
-      filter: ["trim", "uppercase", "strip_dots"]
+      filter: ["uppercase", "alphanumeric"]
 
-    - name: "buyer_legal_type"
-      xpath: "org:Organization/epo:hasBuyerLegalType"
+    - name: "email"
+      xpath: "epo:hasPrimaryContactPoint/cccev:email"
       weight: 1.0
-      filter: "trim"
-    - name: "main_activity"
-      xpath: "org:Organization/epo:hasMainActivity"
-      weight: 1.5
-      filter: "trim"
-    - name: "identifier"
-      xpath: "org:Organization/adms:identifier"
-      weight: 2.0
-      filter: ["trim", "remove_special_characters"]
+      filter: ["strip_spaces", "lowercase"]
+
+    - name: "telephone"
+      xpath: "epo:hasPrimaryContactPoint/cccev:telephone"
+      weight: 1.0
+      filter: ["strip_telephone_chars"]
+
+    - name: "country_code"
+      xpath: "cccev:registeredAddress/epo:hasCountryCode"
+      weight: 0.5
+      filter: ["trim", "uppercase"]
+
+    - name: "nuts_code"
+      xpath: "cccev:registeredAddress/epo:hasNutsCode"
+      weight: 0.5
+      filter: ["trim", "uppercase"]
+
+    - name: "post_code"
+      xpath: "cccev:registeredAddress/locn:postCode"
+      weight: 0.5
+      filter: ["uppercase", "alphanumeric"]
+
+    - name: "post_name"
+      xpath: "cccev:registeredAddress/locn:postName"
+      weight: 1.0
+      filter: ["uppercase", "remove_special_characters", "strip_dots", "strip_spaces"]
+
+    - name: "full_address"
+      xpath: "cccev:registeredAddress//locn:fullAddress"
+      weight: 1.0
+      filter: ["uppercase", "remove_special_characters", "strip_dots", "strip_spaces"]

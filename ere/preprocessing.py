@@ -20,6 +20,9 @@ Supported Filters:
     - strip_dots: Remove all dot/period characters from the content.
     - strip_spaces: Remove all space characters from the content.
     - alphanumeric: Keep only characters in [a-zA-Z0-9], remove everything else.
+    - last_part_of_url: If the value is a URL, keep only the text after the
+      last "/" and stop processing further filters. Non-URL values pass through
+      unchanged.
 
 Usage:
     from ere.preprocessing import PreprocessingFilter
@@ -201,6 +204,38 @@ class PreprocessingFilter:
         return re.sub(r"[^a-zA-Z0-9]", "", value)
 
     @staticmethod
+    def last_part_of_url(value: str) -> str:
+        """If the value is a URL, keep only the text after the last '/'.
+
+        Detects URLs by checking for 'http://' or 'https://' prefix.
+        If the value is a URL, extracts the last path segment.
+        If the value is NOT a URL, returns it unchanged.
+
+        This filter is special: when it extracts a URL tail, subsequent
+        filters in the chain are skipped (handled by the pipeline).
+
+        Args:
+            value: Input string (possibly a URL).
+
+        Returns:
+            The last path segment if URL, or the original string if not.
+
+        Example:
+            >>> PreprocessingFilter.last_part_of_url("http://example.org/authority/env-pro")
+            'env-pro'
+            >>> PreprocessingFilter.last_part_of_url("plain text value")
+            'plain text value'
+        """
+        stripped = value.strip()
+        if stripped.startswith("http://") or stripped.startswith("https://"):
+            # Extract the text after the last '/'
+            last_segment = stripped.rsplit("/", 1)[-1]
+            # Also strip any trailing fragment or query (shouldn't be there but defensive)
+            last_segment = last_segment.split("#")[0].split("?")[0]
+            return last_segment
+        return value
+
+    @staticmethod
     def strip_telephone_chars(value: str) -> str:
         """Normalize telephone number strings.
 
@@ -250,6 +285,21 @@ class PreprocessingFilter:
         """
         return value.replace(".", "")
 
+    # Filters that halt the filter chain when they transform the value.
+    # If last_part_of_url detects a URL and extracts the tail, no further
+    # filters in the chain are applied.
+    STOP_FILTERS = {"last_part_of_url"}
+
+    @staticmethod
+    def is_stop_filter(filter_name: str) -> bool:
+        """Check if a filter halts subsequent processing when it transforms the value."""
+        return filter_name in PreprocessingFilter.STOP_FILTERS
+
+    @staticmethod
+    def did_transform(filter_name: str, before: str, after: str) -> bool:
+        """Check if a stop-filter actually transformed the value (URL was detected)."""
+        return filter_name in PreprocessingFilter.STOP_FILTERS and before != after
+
     @staticmethod
     def apply(value: str, filter_name: str) -> str:
         """Apply the named filter to the given value.
@@ -285,12 +335,14 @@ class PreprocessingFilter:
                 result = PreprocessingFilter.strip_spaces(value)
             case "alphanumeric":
                 result = PreprocessingFilter.alphanumeric(value)
+            case "last_part_of_url":
+                result = PreprocessingFilter.last_part_of_url(value)
             case _:
                 raise ValueError(
                     f"Unknown filter: '{filter_name}'. "
                     f"Valid filters: uppercase, lowercase, trim, remove_special_characters, "
                     f"strip_company_suffixes, strip_telephone_chars, numeric, strip_dots, "
-                    f"strip_spaces, alphanumeric"
+                    f"strip_spaces, alphanumeric, last_part_of_url"
                 )
         logger.info("preprocessing-apply filter=%s in_len=%d out_len=%d", filter_name, len(value), len(result))
         return result

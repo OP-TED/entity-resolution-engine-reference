@@ -201,7 +201,11 @@ class PropertyExtractionPipeline:
 
             preprocessed = concatenated
             for filter_name in prop_def.filters:
+                before = preprocessed
                 preprocessed = PreprocessingFilter.apply(preprocessed, filter_name)
+                # Stop-filters (e.g., last_part_of_url) halt the chain when they transform
+                if PreprocessingFilter.did_transform(filter_name, before, preprocessed):
+                    break
 
             if not preprocessed:
                 logger.debug("pipeline-extract_and_embed EMPTY_AFTER_FILTER prop=%s filters=%s", prop_def.name, prop_def.filters)

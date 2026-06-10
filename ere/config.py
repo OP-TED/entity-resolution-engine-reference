@@ -344,7 +344,7 @@ class PropertyDefinition(BaseModel):
     filters: list[Literal[
         "uppercase", "lowercase", "trim", "remove_special_characters",
         "strip_company_suffixes", "strip_telephone_chars", "numeric",
-        "strip_dots", "strip_spaces", "alphanumeric"
+        "strip_dots", "strip_spaces", "alphanumeric", "last_part_of_url"
     ]] = Field(
         ...,
         min_length=1,
