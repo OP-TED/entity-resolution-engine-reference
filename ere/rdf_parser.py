@@ -62,6 +62,7 @@ KNOWN_PREFIXES: dict[str, Namespace] = {
     "epo": Namespace("http://data.europa.eu/a4g/ontology#"),
     "cccev": Namespace("https://data.europa.eu/m8g/"),
     "adms": Namespace("http://www.w3.org/ns/adms#"),
+    "locn": Namespace("http://www.w3.org/ns/locn#"),
 }
 
 
@@ -112,14 +113,23 @@ class RDFParser:
     def extract_property(self, graph: Graph, xpath: str) -> list[str]:
         """Extract literal values matching the XPath-like selector.
 
-        The xpath format is "prefix:Type/prefix:property" which maps to:
-            SELECT ?value WHERE {
-                ?s a <expanded_type_uri> .
-                ?s <expanded_property_uri> ?value .
-            }
+        Supports two xpath formats:
 
-        Full URIs enclosed in angle brackets are also supported:
-            "<http://example.org/Type>/<http://example.org/prop>"
+        1. Type/property (single hop):
+           "org:Organization/epo:hasLegalName"
+           → Find subjects with rdf:type org:Organization, get epo:hasLegalName
+
+        2. Property path (multi-hop from typed subject):
+           "epo:hasPrimaryContactPoint/cccev:email"
+           → From org:Organization subjects, follow epo:hasPrimaryContactPoint
+             to an intermediate node, then get cccev:email from that node.
+
+        The parser determines the format by checking if the first segment
+        is used as an rdf:type in the graph. If yes, it's format 1.
+        If no, it treats the entire xpath as a property path from the main
+        entity (the subject with the most triples, typically the Organization).
+
+        Full URIs in angle brackets are also supported.
 
         Args:
             graph: A parsed rdflib Graph.
@@ -135,61 +145,106 @@ class RDFParser:
         """
         if not xpath or "/" not in xpath:
             raise ValueError(
-                f"Invalid xpath format '{xpath}': expected 'type/property' notation"
+                f"Invalid xpath format '{xpath}': expected 'path/property' notation"
             )
 
-        type_part, property_part = self._split_xpath(xpath)
-        type_uri = self._expand_prefixed_name(type_part)
-        property_uri = self._expand_prefixed_name(property_part)
+        segments = self._split_xpath_segments(xpath)
+        if len(segments) < 2:
+            raise ValueError(
+                f"Invalid xpath format '{xpath}': need at least two segments"
+            )
 
-        # Query for all literal values matching the pattern
+        expanded_segments = [self._expand_prefixed_name(s) for s in segments]
+
+        # Determine starting subjects:
+        # If the first segment is used as rdf:type in the graph, use it as a type filter
+        first_uri = expanded_segments[0]
+        type_subjects = set(graph.subjects(RDF.type, first_uri))
+
+        if type_subjects:
+            # Format 1: first segment is a type, remaining segments are the property path
+            start_subjects = type_subjects
+            path = expanded_segments[1:]
+        else:
+            # Format 2: first segment is a property, find the "main" entity
+            # (the org:Organization or whatever typed subject exists)
+            start_subjects = self._find_main_subjects(graph)
+            path = expanded_segments
+
+        # Walk the property path from start subjects
         results: list[str] = []
-        for subject in graph.subjects(RDF.type, type_uri):
-            for obj in graph.objects(subject, property_uri):
-                # Extract the string value, stripping datatype and language tags
-                if isinstance(obj, Literal):
-                    results.append(str(obj))
-                elif isinstance(obj, URIRef):
-                    results.append(str(obj))
+        current_nodes = start_subjects
+
+        for i, property_uri in enumerate(path):
+            next_nodes = set()
+            is_last = (i == len(path) - 1)
+
+            for node in current_nodes:
+                for obj in graph.objects(node, property_uri):
+                    if is_last:
+                        # Terminal: collect literal/URI values
+                        if isinstance(obj, Literal):
+                            results.append(str(obj))
+                        elif isinstance(obj, URIRef):
+                            results.append(str(obj))
+                    else:
+                        # Intermediate: follow the link to the next node
+                        next_nodes.add(obj)
+
+            if not is_last:
+                current_nodes = next_nodes
+                if not current_nodes:
+                    break  # Path broken, no intermediate nodes found
 
         logger.info("rdf_parser-extract_property xpath=%s values=%d", xpath, len(results))
         return results
 
-    def _split_xpath(self, xpath: str) -> tuple[str, str]:
-        """Split an xpath selector into type and property parts.
+    def _find_main_subjects(self, graph: Graph) -> set:
+        """Find the main typed subjects in the graph (entities with rdf:type).
 
-        Handles both prefixed names (split on '/') and full URIs in angle
-        brackets (where '/' appears inside the URI and must not be used
-        as the separator).
+        Returns all subjects that have an rdf:type triple, which typically
+        includes the Organization entity being resolved.
+        """
+        subjects = set()
+        for s in graph.subjects(RDF.type, None):
+            subjects.add(s)
+        return subjects
 
-        Args:
-            xpath: The full xpath selector string.
+    def _split_xpath_segments(self, xpath: str) -> list[str]:
+        """Split an xpath into its path segments.
+
+        Handles prefixed names (split on '/') and full URIs in angle brackets.
+        Supports paths like:
+            "org:Organization/epo:hasLegalName"  → ["org:Organization", "epo:hasLegalName"]
+            "epo:hasPrimaryContactPoint/cccev:email" → ["epo:hasPrimaryContactPoint", "cccev:email"]
+            "<http://...>/<http://...>"  → ["<http://...>", "<http://...>"]
 
         Returns:
-            A tuple of (type_part, property_part).
-
-        Raises:
-            ValueError: If the xpath cannot be split into two parts.
+            A list of segment strings.
         """
-        # If both parts use angle brackets: "<uri>/<uri>"
-        if xpath.startswith("<"):
-            # Find the closing '>' of the first URI
-            close_idx = xpath.index(">")
-            # The separator '/' should be right after '>'
-            separator_idx = close_idx + 1
-            if separator_idx >= len(xpath) or xpath[separator_idx] != "/":
-                raise ValueError(
-                    f"Invalid xpath format '{xpath}': expected '/' after closing '>'"
-                )
-            return xpath[:separator_idx], xpath[separator_idx + 1:]
+        segments = []
+        remaining = xpath
 
-        # For prefixed names: "prefix:Type/prefix:property"
-        parts = xpath.split("/", 1)
-        if len(parts) != 2 or not parts[0] or not parts[1]:
-            raise ValueError(
-                f"Invalid xpath format '{xpath}': expected 'type/property' notation"
-            )
-        return parts[0], parts[1]
+        while remaining:
+            remaining = remaining.lstrip("/")
+            if not remaining:
+                break
+
+            if remaining.startswith("<"):
+                # Full URI in angle brackets — find closing '>'
+                close_idx = remaining.index(">")
+                segments.append(remaining[:close_idx + 1])
+                remaining = remaining[close_idx + 1:]
+            else:
+                # Prefixed name — split on next '/'
+                if "/" in remaining:
+                    part, remaining = remaining.split("/", 1)
+                    segments.append(part)
+                else:
+                    segments.append(remaining)
+                    remaining = ""
+
+        return segments
 
     def _expand_prefixed_name(self, name: str) -> URIRef:
         """Expand a prefixed name or full URI to a URIRef.
