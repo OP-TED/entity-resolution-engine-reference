@@ -341,7 +341,10 @@ class PropertyDefinition(BaseModel):
         le=10.0,
         description="Weight for embedding combination (0 < weight <= 10)",
     )
-    filters: list[Literal["uppercase", "lowercase", "trim", "remove_special_characters"]] = Field(
+    filters: list[Literal[
+        "uppercase", "lowercase", "trim", "remove_special_characters",
+        "remove_company_suffixes", "strip_telephone_chars", "numeric", "strip_dots"
+    ]] = Field(
         ...,
         min_length=1,
         description="Preprocessing filter(s) to apply in sequence before embedding",

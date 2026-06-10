@@ -42,8 +42,11 @@ class TestPropertyDefinition:
         assert prop.filters == ["lowercase"]
 
     def test_all_valid_filters(self):
-        """All four valid filter values are accepted."""
-        for filter_name in ("uppercase", "lowercase", "trim", "remove_special_characters"):
+        """All eight valid filter values are accepted."""
+        for filter_name in (
+            "uppercase", "lowercase", "trim", "remove_special_characters",
+            "remove_company_suffixes", "strip_telephone_chars", "numeric", "strip_dots",
+        ):
             prop = PropertyDefinition(
                 name="test",
                 xpath="test/path",

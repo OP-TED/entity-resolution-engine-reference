@@ -12,6 +12,12 @@ Supported Filters:
     - trim:       Remove all leading/trailing Unicode whitespace.
     - remove_special_characters: NFKD normalize, discard non-ASCII,
       then remove non-alphanumeric non-whitespace characters.
+    - remove_company_suffixes: Remove common company legal form suffixes
+      (NV, N.V., SaRL, GmbH, Ltd, Inc, etc.)
+    - strip_telephone_chars: Normalize phone numbers (replace leading 00
+      with +, remove spaces/punctuation/hyphens).
+    - numeric: Keep only digit characters as a single string.
+    - strip_dots: Remove all dot/period characters from the content.
 
 Usage:
     from ere.preprocessing import PreprocessingFilter
@@ -19,8 +25,17 @@ Usage:
     result = PreprocessingFilter.apply("  Hello World!  ", "trim")
     # "Hello World!"
 
-    result = PreprocessingFilter.apply("Café Résumé", "remove_special_characters")
-    # "Cafe Resume"
+    result = PreprocessingFilter.apply("ACME Corporation N.V.", "remove_company_suffixes")
+    # "ACME Corporation"
+
+    result = PreprocessingFilter.apply("0031 20 555-1234", "strip_telephone_chars")
+    # "+31205551234"
+
+    result = PreprocessingFilter.apply("NL 5765 B", "numeric")
+    # "5765"
+
+    result = PreprocessingFilter.apply("N.V. Corp.", "strip_dots")
+    # "NV Corp"
 """
 
 import logging
@@ -91,12 +106,117 @@ class PreprocessingFilter:
         Returns:
             ASCII-only string with only alphanumeric characters and whitespace.
         """
-        # Step 1: NFKD normalization decomposes accented characters
         normalized = unicodedata.normalize("NFKD", value)
-        # Step 2: Discard non-ASCII characters
         ascii_text = normalized.encode("ascii", "ignore").decode("ascii")
-        # Step 3: Remove non-alphanumeric, non-whitespace characters
         return re.sub(r"[^a-zA-Z0-9\s]", "", ascii_text)
+
+    # Common company legal form suffixes (case-insensitive matching).
+    # Order matters: longer/dotted forms first to avoid partial matches.
+    _COMPANY_SUFFIXES = [
+        # Dutch
+        r"N\.V\.", r"B\.V\.", r"C\.V\.", "NV", "BV", "CV", "VOF",
+        # German
+        r"GmbH & Co\. KG", r"GmbH & Co\.KG", "GmbH", "AG", "KG", "OHG", "eG",
+        r"e\.V\.",
+        # French / Belgian
+        r"S\.A\.R\.L\.", r"S\.A\.R\.L", "SARL", r"S\.A\.", "SA", r"S\.A\.S\.",
+        "SAS", r"S\.C\.A\.", "SCA", r"S\.N\.C\.", "SNC", "SPRL", "SCRL",
+        # Italian
+        r"S\.r\.l\.", r"S\.r\.l", "Srl", r"S\.p\.A\.", r"S\.p\.A", "SpA",
+        r"S\.a\.s\.", "Sas",
+        # Spanish / Portuguese
+        r"S\.L\.", "SL", r"S\.A\.", "SA", "Lda", "Ltda",
+        # UK / US / International
+        "Limited", "Ltd", r"Ltd\.", "Inc", r"Inc\.", "Corp", r"Corp\.",
+        "Corporation", "LLC", r"L\.L\.C\.", "LLP", r"L\.L\.P\.",
+        "PLC", r"P\.L\.C\.", "Plc",
+        # Nordic
+        "AB", "A/S", r"A\.S\.", "ApS", "ASA", "HB", "KB", "Oy", "Oyj",
+        # Other
+        "SE", r"S\.E\.", "EEIG", "EWIV", "SCE",
+        r"d\.o\.o\.", "doo", r"d\.d\.", "dd", "AD",
+    ]
+
+    # Pre-compiled regex: match any suffix at word boundary (end of string or before punctuation/space)
+    _SUFFIX_PATTERN = re.compile(
+        r"\b(?:" + "|".join(_COMPANY_SUFFIXES) + r")\.?\s*$",
+        re.IGNORECASE,
+    )
+
+    @staticmethod
+    def remove_company_suffixes(value: str) -> str:
+        """Remove common company legal form suffixes from the end of the string.
+
+        Handles suffixes like NV, N.V., GmbH, Ltd., SaRL, S.A., Inc., etc.
+        Applied repeatedly until no more suffixes match (handles cases like
+        "Company GmbH & Co. KG").
+
+        Args:
+            value: Input string (typically a company legal name).
+
+        Returns:
+            The string with trailing company suffixes removed and trimmed.
+        """
+        result = value.strip()
+        # Apply repeatedly to handle stacked suffixes (e.g., "GmbH & Co. KG")
+        for _ in range(5):  # max iterations to avoid infinite loops
+            cleaned = PreprocessingFilter._SUFFIX_PATTERN.sub("", result).strip()
+            # Also remove trailing commas or hyphens left behind
+            cleaned = re.sub(r"[,\-\s]+$", "", cleaned)
+            if cleaned == result:
+                break
+            result = cleaned
+        return result
+
+    @staticmethod
+    def strip_telephone_chars(value: str) -> str:
+        """Normalize telephone number strings.
+
+        Process:
+            1. Replace leading "00" with "+" (international dialing prefix).
+            2. Remove all spaces, hyphens, parentheses, dots, and slashes.
+            3. Keep only digits and the leading "+" if present.
+
+        Args:
+            value: Input string (typically a phone number).
+
+        Returns:
+            Normalized phone string (e.g., "+31205551234").
+        """
+        result = value.strip()
+        # Replace leading 00 with +
+        if result.startswith("00"):
+            result = "+" + result[2:]
+        # Remove spaces, hyphens, parentheses, dots, slashes
+        result = re.sub(r"[\s\-\(\)\./]", "", result)
+        # Keep only digits and leading +
+        if result.startswith("+"):
+            return "+" + re.sub(r"[^\d]", "", result[1:])
+        return re.sub(r"[^\d]", "", result)
+
+    @staticmethod
+    def numeric(value: str) -> str:
+        """Keep only digit characters, concatenated as a single string.
+
+        Args:
+            value: Input string (e.g., "NL 5765 B").
+
+        Returns:
+            String containing only the digits (e.g., "5765").
+        """
+        return re.sub(r"[^\d]", "", value)
+
+    @staticmethod
+    def strip_dots(value: str) -> str:
+        """Remove all dot/period characters from the content.
+
+        Args:
+            value: Input string.
+
+        Returns:
+            The string with all '.' characters removed.
+        """
+        return value.replace(".", "")
 
     @staticmethod
     def apply(value: str, filter_name: str) -> str:
@@ -104,8 +224,7 @@ class PreprocessingFilter:
 
         Args:
             value: The input string to transform.
-            filter_name: One of "uppercase", "lowercase", "trim",
-                or "remove_special_characters".
+            filter_name: One of the supported filter names.
 
         Returns:
             The transformed string.
@@ -122,10 +241,19 @@ class PreprocessingFilter:
                 result = PreprocessingFilter.trim(value)
             case "remove_special_characters":
                 result = PreprocessingFilter.remove_special_characters(value)
+            case "remove_company_suffixes":
+                result = PreprocessingFilter.remove_company_suffixes(value)
+            case "strip_telephone_chars":
+                result = PreprocessingFilter.strip_telephone_chars(value)
+            case "numeric":
+                result = PreprocessingFilter.numeric(value)
+            case "strip_dots":
+                result = PreprocessingFilter.strip_dots(value)
             case _:
                 raise ValueError(
                     f"Unknown filter: '{filter_name}'. "
-                    f"Valid filters: uppercase, lowercase, trim, remove_special_characters"
+                    f"Valid filters: uppercase, lowercase, trim, remove_special_characters, "
+                    f"remove_company_suffixes, strip_telephone_chars, numeric, strip_dots"
                 )
         logger.info("preprocessing-apply filter=%s in_len=%d out_len=%d", filter_name, len(value), len(result))
         return result
