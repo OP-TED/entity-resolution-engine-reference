@@ -40,10 +40,10 @@ Architecture:
 
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 # ─── Configuration Models ────────────────────────────────────────────────────
@@ -304,6 +304,100 @@ class LimitsConfig(BaseModel):
     processing_timeout: int = Field(default=25, description="Processing timeout in seconds")
 
 
+class PropertyDefinition(BaseModel):
+    """A single extractable property for an entity type.
+
+    Defines how to locate, weight, and preprocess one property from RDF/TTL
+    content. Multiple PropertyDefinitions are grouped per entity type in
+    the PropertyExtractionConfig.
+
+    Fields:
+        name: Human-readable property identifier (must be unique within
+            an entity type's property list).
+        xpath: XPath-like selector to locate the property in parsed RDF.
+            Uses simplified path notation (e.g., "org:Organization/org:legalName").
+        weight: Numeric weight controlling this property's contribution
+            to the final Composite_Vector. Higher = more influence.
+        filter: Text preprocessing filter applied before embedding.
+    """
+
+    name: str = Field(
+        ...,
+        min_length=1,
+        max_length=128,
+        description="Human-readable property name (unique within entity type)",
+    )
+    xpath: str = Field(
+        ...,
+        min_length=1,
+        max_length=512,
+        description="XPath/selector to locate property in RDF",
+    )
+    weight: float = Field(
+        ...,
+        gt=0.0,
+        le=10.0,
+        description="Weight for embedding combination (0 < weight <= 10)",
+    )
+    filter: Literal["uppercase", "lowercase", "trim", "remove_special_characters"] = Field(
+        ...,
+        description="Preprocessing filter to apply before embedding",
+    )
+
+
+class PropertyExtractionConfig(BaseModel):
+    """Property extraction configuration per entity type.
+
+    Maps entity type URIs to lists of PropertyDefinitions that describe
+    which properties to extract from RDF/TTL content for that entity type.
+
+    When an entity type has no entry here, the system falls back to the
+    existing full-content embedding behavior.
+
+    Validation:
+        - Rejects duplicate property names within the same entity type.
+
+    YAML format (direct mapping under property_extraction key):
+        property_extraction:
+          "http://www.w3.org/ns/org#Organization":
+            - name: "legal_name"
+              xpath: "org:Organization/org:legalName"
+              weight: 2.0
+              filter: "lowercase"
+    """
+
+    entity_types: dict[str, list[PropertyDefinition]] = Field(
+        default_factory=dict,
+        description="Mapping from entity type URI to list of property definitions",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_direct_mapping(cls, data: dict) -> dict:
+        """Accept the YAML format where entity type URIs are direct keys.
+
+        If the input dict does not contain an 'entity_types' key, treat the
+        entire dict as the entity_types mapping (direct YAML format).
+        """
+        if isinstance(data, dict) and "entity_types" not in data:
+            return {"entity_types": data}
+        return data
+
+    @model_validator(mode="after")
+    def _check_no_duplicate_property_names(self) -> "PropertyExtractionConfig":
+        """Reject configurations with duplicate property names per entity type."""
+        for entity_type, properties in self.entity_types.items():
+            seen_names: set[str] = set()
+            for idx, prop in enumerate(properties):
+                if prop.name in seen_names:
+                    raise ValueError(
+                        f"Duplicate property name '{prop.name}' in entity type "
+                        f"'{entity_type}' at property index {idx}"
+                    )
+                seen_names.add(prop.name)
+        return self
+
+
 class EREConfig(BaseModel):
     """Root configuration model for the ERE prototype.
 
@@ -332,6 +426,9 @@ class EREConfig(BaseModel):
     embedding: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     limits: LimitsConfig = Field(default_factory=LimitsConfig)
+    property_extraction: PropertyExtractionConfig = Field(
+        default_factory=PropertyExtractionConfig
+    )
 
 
 # ─── Loading ─────────────────────────────────────────────────────────────────

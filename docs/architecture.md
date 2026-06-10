@@ -17,6 +17,9 @@ graph TB
         Config[config.py<br/>YAML Config + Pydantic Validation]
         Service[service.py<br/>Request Orchestrator]
         Engine[engine.py<br/>Resolution & Clustering Logic]
+        PropertyPipeline[property_extraction.py<br/>RDF Property Extraction Pipeline]
+        RDFParser[rdf_parser.py<br/>TTL Parsing & Property Queries]
+        Preprocessing[preprocessing.py<br/>Text Preprocessing Filters]
         Messaging[messaging.py<br/>Transport Abstraction]
         Storage[storage.py<br/>Persistence Interface]
         Embedder[embedder.py<br/>Text → Vector Embeddings]
@@ -42,6 +45,10 @@ graph TB
     Service --> Traffic
     Engine --> Storage
     Engine --> Embedder
+    Engine --> PropertyPipeline
+    PropertyPipeline --> RDFParser
+    PropertyPipeline --> Preprocessing
+    PropertyPipeline --> Embedder
     Storage --> InMemory
     Storage --> MongoDB
     Storage --> Postgres
@@ -56,6 +63,9 @@ graph TB
 | **Config** | `config.py` | Load YAML, validate via Pydantic, apply env var overrides |
 | **Service** | `service.py` | Validate requests, delegate to engine, publish responses |
 | **Engine** | `engine.py` | Similarity computation, clustering decisions, canonical IDs |
+| **Property Pipeline** | `property_extraction.py` | Orchestrate RDF parsing → extraction → preprocessing → embedding → weighted combination |
+| **RDF Parser** | `rdf_parser.py` | Parse TTL content into RDF graphs, extract property values via XPath selectors |
+| **Preprocessing** | `preprocessing.py` | Text normalization filters (uppercase, lowercase, trim, remove_special_characters) |
 | **Storage** | `storage.py` | Abstract persistence interface + InMemory implementation |
 | **Messaging** | `messaging.py` | Abstract transport interface + InMemory/Redis implementations |
 | **Embedder** | `embedder.py` | Sentence-transformer embeddings with file cache |
@@ -71,7 +81,10 @@ main.py
   ├── create_storage(config.storage) → StorageBackend
   ├── create_broker(config.messaging) → MessageBroker
   ├── create_embedder(config.embedding) → HuggingFaceEmbedder (optional)
-  ├── ResolutionEngine(config.clustering, storage, embedder)
+  ├── create_property_pipelines(config.property_extraction, embedder)
+  │     └── For each entity type with property config:
+  │           PropertyExtractionPipeline(properties, embedder, RDFParser())
+  ├── ResolutionEngine(config.clustering, storage, embedder, pipelines)
   └── EREService(config, engine, broker, storage)
         └── consumer loop: broker.consume_request() → service.process_request()
 ```
@@ -172,9 +185,23 @@ EREService
     ▼
 ResolutionEngine
     │
-    ├── embed(content) → vector[384]
+    ├── IF content_type == "text/turtle" AND property config exists:
+    │   │
+    │   ▼ PropertyExtractionPipeline
+    │   ├── RDFParser.parse(ttl_content) → Graph
+    │   ├── For each configured property:
+    │   │     extract_property(graph, xpath) → values[]
+    │   │     sort + concatenate → raw_value
+    │   │     PreprocessingFilter.apply(raw_value, filter) → clean_value
+    │   │     Embedder.embed(clean_value) → vector[384]
+    │   ├── combine_weighted_embeddings(vectors, weights) → Composite_Vector
+    │   └── normalize(Composite_Vector) → unit vector
+    │
+    ├── ELSE (non-TTL or no property config):
+    │   └── embed(full_content) → vector[384]
+    │
     ├── get_all_clusters(entity_type) → clusters[]
-    ├── compute_similarity(content, representative) per cluster
+    ├── compute_similarity(embedding, representative) per cluster
     │
     ├── IF similarity >= threshold → assign to cluster
     │   ├── store_entity()

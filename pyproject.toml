@@ -36,6 +36,12 @@ pydantic = ">=2.10.6,<3.0.0"
 pyyaml = ">=6.0,<7.0"
 # Redis: Client library for the Redis message broker.
 redis = ">=5.0,<6.0"
+# sentence-transformers: Hugging Face embedding models for text similarity.
+sentence-transformers = ">=3.0,<4.0"
+# rdflib: Standard Python library for RDF parsing (Turtle, N-Triples, etc.)
+rdflib = ">=7.0,<8.0"
+# huggingface-hub: Model download and caching support.
+huggingface-hub = ">=0.23,<1.0"
 # pymongo: MongoDB driver for the MongoDB storage backend.
 # Note: MongoDB 8.x uses SSPL license. FerretDB (Apache 2.0) is a compatible alternative.
 pymongo = {version = ">=4.7,<5.0", optional = true}
@@ -66,6 +72,8 @@ dev = [
     "ruff (>=0.9.0,<1.0.0)",
     # coverage: Test coverage measurement and reporting.
     "coverage (>=7.0,<8.0)",
+    # hypothesis: Property-based testing framework.
+    "hypothesis (>=6.0,<7.0)",
 ]
 
 # ─── Build System ────────────────────────────────────────────────────────────

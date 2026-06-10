@@ -369,3 +369,286 @@ ValueError: Embedding dimension 768 doesn't match configured dimension 384
 ```
 
 **Solution**: Verify the ERE service is running and consuming from the same Redis channel. Check `ere-client status` to confirm connectivity and queue lengths.
+
+
+---
+
+## Property Extraction
+
+The Property Extraction feature enables structured RDF/TTL property extraction for entity resolution. Instead of embedding an entity's entire serialized content as a single string, the system can parse RDF/TTL content, extract individual properties, apply text preprocessing, embed each property separately, and combine them into a weighted composite vector.
+
+This improves resolution accuracy by allowing administrators to control which properties matter most and how they are normalized before comparison.
+
+---
+
+### Configuration Examples
+
+Property extraction is configured in `config/ere_config.yaml` under the `property_extraction` key. The structure maps entity type URIs to lists of property definitions.
+
+#### Example: Organization with Legal Name, Alt Name, and Identifier
+
+```yaml
+property_extraction:
+  "http://www.w3.org/ns/org#Organization":
+    - name: "legal_name"
+      xpath: "org:Organization/org:legalName"
+      weight: 2.0
+      filter: "lowercase"
+    - name: "alternative_name"
+      xpath: "org:Organization/skos:altLabel"
+      weight: 1.0
+      filter: "trim"
+    - name: "identifier"
+      xpath: "org:Organization/org:identifier"
+      weight: 3.0
+      filter: "remove_special_characters"
+```
+
+#### Example: Person with FOAF Properties
+
+```yaml
+property_extraction:
+  "http://xmlns.com/foaf/0.1/Person":
+    - name: "full_name"
+      xpath: "foaf:Person/foaf:name"
+      weight: 3.0
+      filter: "lowercase"
+    - name: "email"
+      xpath: "foaf:Person/foaf:mbox"
+      weight: 2.5
+      filter: "lowercase"
+    - name: "family_name"
+      xpath: "foaf:Person/foaf:familyName"
+      weight: 2.0
+      filter: "trim"
+    - name: "given_name"
+      xpath: "foaf:Person/foaf:givenName"
+      weight: 1.5
+      filter: "trim"
+```
+
+#### Example: SKOS Concept
+
+```yaml
+property_extraction:
+  "http://www.w3.org/2004/02/skos/core#Concept":
+    - name: "preferred_label"
+      xpath: "skos:Concept/skos:prefLabel"
+      weight: 3.0
+      filter: "lowercase"
+    - name: "alt_labels"
+      xpath: "skos:Concept/skos:altLabel"
+      weight: 1.5
+      filter: "trim"
+    - name: "definition"
+      xpath: "skos:Concept/skos:definition"
+      weight: 1.0
+      filter: "trim"
+```
+
+#### Example: Multiple Entity Types
+
+You can configure different entity types in the same file:
+
+```yaml
+property_extraction:
+  "http://www.w3.org/ns/org#Organization":
+    - name: "legal_name"
+      xpath: "org:Organization/org:legalName"
+      weight: 2.0
+      filter: "lowercase"
+
+  "http://xmlns.com/foaf/0.1/Person":
+    - name: "full_name"
+      xpath: "foaf:Person/foaf:name"
+      weight: 3.0
+      filter: "lowercase"
+    - name: "email"
+      xpath: "foaf:Person/foaf:mbox"
+      weight: 2.0
+      filter: "lowercase"
+```
+
+#### Example: Using Full URIs (no prefix)
+
+If you need to reference an ontology not covered by built-in prefixes, use full URIs in angle brackets:
+
+```yaml
+property_extraction:
+  "<http://example.org/ontology#CustomEntity>":
+    - name: "custom_label"
+      xpath: "<http://example.org/ontology#CustomEntity>/<http://example.org/ontology#label>"
+      weight: 2.0
+      filter: "trim"
+```
+
+#### Configuration Field Reference
+
+| Field | Type | Constraints | Description |
+|-------|------|-------------|-------------|
+| `name` | string | Non-empty, max 128 chars, unique within entity type | Human-readable property identifier |
+| `xpath` | string | Non-empty, max 512 chars | XPath selector to locate the property in RDF |
+| `weight` | float | 0.0 < weight ≤ 10.0 | Importance multiplier for the composite vector |
+| `filter` | string | One of: `uppercase`, `lowercase`, `trim`, `remove_special_characters` | Preprocessing transformation |
+
+---
+
+### XPath Selector Format
+
+The `xpath` field uses a simplified path notation that maps RDF types and properties to SPARQL queries internally. The format locates subjects of a specific `rdf:type` and extracts a specific property value from those subjects.
+
+#### Syntax
+
+```
+<type_selector>/<property_selector>
+```
+
+Where each part is either a prefixed name or a full URI in angle brackets.
+
+#### Prefixed Name Format
+
+```
+prefix:Type/prefix:property
+```
+
+This translates internally to the SPARQL query:
+
+```sparql
+SELECT ?value WHERE {
+    ?s a <expanded_type_uri> .
+    ?s <expanded_property_uri> ?value .
+}
+```
+
+**Example:** `org:Organization/org:legalName` queries for all subjects with `rdf:type org:Organization` and extracts their `org:legalName` values.
+
+#### Full URI Format
+
+```
+<http://full-type-uri>/<http://full-property-uri>
+```
+
+**Example:** `<http://example.org/ns#Company>/<http://example.org/ns#tradeName>` queries for subjects typed as `http://example.org/ns#Company` with the property `http://example.org/ns#tradeName`.
+
+#### Supported Prefixes
+
+| Prefix | Namespace URI |
+|--------|---------------|
+| `org` | `http://www.w3.org/ns/org#` |
+| `foaf` | `http://xmlns.com/foaf/0.1/` |
+| `skos` | `http://www.w3.org/2004/02/skos/core#` |
+| `rdfs` | `http://www.w3.org/2000/01/rdf-schema#` |
+| `rdf` | `http://www.w3.org/1999/02/22-rdf-syntax-ns#` |
+| `dc` | `http://purl.org/dc/elements/1.1/` |
+| `dct` | `http://purl.org/dc/terms/` |
+| `schema` | `http://schema.org/` |
+| `vcard` | `http://www.w3.org/2006/vcard/ns#` |
+| `owl` | `http://www.w3.org/2002/07/owl#` |
+| `xsd` | `http://www.w3.org/2001/XMLSchema#` |
+
+#### XPath Examples
+
+| XPath Selector | What it Extracts |
+|----------------|------------------|
+| `org:Organization/org:legalName` | Legal name of organizations |
+| `org:Organization/skos:altLabel` | Alternative labels of organizations |
+| `foaf:Person/foaf:name` | Full name of persons |
+| `foaf:Person/foaf:mbox` | Email addresses of persons |
+| `skos:Concept/skos:prefLabel` | Preferred labels of SKOS concepts |
+| `rdfs:Resource/rdfs:label` | Labels of any RDFS resource |
+| `schema:Organization/schema:name` | Schema.org organization names |
+| `<http://example.org/ns#Entity>/<http://example.org/ns#id>` | Custom property via full URIs |
+
+#### Multi-Value Handling
+
+When a property has multiple values (e.g., multiple `skos:altLabel` entries), all matching values are:
+1. Sorted in lexicographic (Unicode code point) ascending order
+2. Concatenated with a single space separator
+3. Truncated to 10,000 characters if the concatenated result exceeds that limit
+
+---
+
+### Preprocessing Filters
+
+Each property definition includes a `filter` that normalizes the extracted text before embedding. Filters are applied after property extraction and multi-value concatenation.
+
+#### Filter: `uppercase`
+
+Converts all characters to uppercase using Python's `str.upper()`.
+
+| Input | Output |
+|-------|--------|
+| `"Acme Corporation"` | `"ACME CORPORATION"` |
+| `"café résumé"` | `"CAFÉ RÉSUMÉ"` |
+| `"hello world 123"` | `"HELLO WORLD 123"` |
+| `"Already UPPER"` | `"ALREADY UPPER"` |
+
+#### Filter: `lowercase`
+
+Converts all characters to lowercase using Python's `str.lower()`.
+
+| Input | Output |
+|-------|--------|
+| `"ACME Corporation"` | `"acme corporation"` |
+| `"John DOE"` | `"john doe"` |
+| `"Mixed Case 123"` | `"mixed case 123"` |
+| `"already lower"` | `"already lower"` |
+
+#### Filter: `trim`
+
+Removes all leading and trailing Unicode whitespace characters (spaces, tabs, newlines, and all Unicode whitespace categories).
+
+| Input | Output |
+|-------|--------|
+| `"  hello world  "` | `"hello world"` |
+| `"\t\n  Acme Corp \n"` | `"Acme Corp"` |
+| `"  multiple   spaces inside  "` | `"multiple   spaces inside"` |
+| `"no_whitespace"` | `"no_whitespace"` |
+
+Note: `trim` only removes leading/trailing whitespace. Interior whitespace is preserved.
+
+#### Filter: `remove_special_characters`
+
+Applies a three-step normalization process:
+
+1. **NFKD Unicode normalization** — decomposes accented characters (e.g., `é` → `e` + combining accent)
+2. **Discard non-ASCII characters** — removes anything that isn't in the 0–127 ASCII range
+3. **Remove non-alphanumeric non-whitespace** — strips remaining punctuation, symbols, etc.
+
+| Input | Output |
+|-------|--------|
+| `"Café Résumé"` | `"Cafe Resume"` |
+| `"O'Brien & Associates, Ltd."` | `"OBrien  Associates Ltd"` |
+| `"user@example.com"` | `"userexamplecom"` |
+| `"hello-world_123!"` | `"helloworld123"` |
+| `"naïve coöperation"` | `"naive cooperation"` |
+| `"100% complete™"` | `"100 completeTM"` |
+| `"日本語テスト"` | `""` (empty — all non-ASCII) |
+
+#### Filter Behaviour Notes
+
+- Filters are **idempotent**: applying any filter twice produces the same result as applying it once.
+- If the value is **empty after filtering**, that property is excluded from the composite vector computation entirely.
+- Filters operate on the already-concatenated multi-value string (after join with space).
+
+---
+
+### Pipeline Behaviour Summary
+
+The full property extraction pipeline operates in this order for each entity mention with `content_type = "text/turtle"`:
+
+1. **Config lookup** — Find property definitions matching the entity's `entity_type` URI
+2. **Parse** — Parse the TTL content string into an RDF graph using `rdflib`
+3. **Extract** — For each configured property, query the graph using the XPath selector
+4. **Concatenate** — Sort multi-value results lexicographically, join with single space
+5. **Truncate** — If concatenated value exceeds 10,000 characters, truncate
+6. **Preprocess** — Apply the configured filter to normalize the text
+7. **Embed** — Pass non-empty preprocessed values to the HuggingFace embedder
+8. **Weight** — Multiply each embedding vector by its configured weight
+9. **Combine** — Sum all weighted vectors and L2-normalize to unit length
+
+**Fallback conditions** — The system falls back to full-content embedding when:
+- No `property_extraction` config exists for the entity type
+- TTL content cannot be parsed (malformed Turtle)
+- All properties yield empty values after extraction and preprocessing
+- The embedder is disabled in configuration
