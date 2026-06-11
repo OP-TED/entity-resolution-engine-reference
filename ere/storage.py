@@ -185,13 +185,16 @@ class StorageBackend(ABC):
         ...
 
     @abstractmethod
-    def add_entity_to_cluster(self, cluster_id: str, entity: StoredEntity) -> None:
+    def add_entity_to_cluster(self, cluster_id: str, entity: StoredEntity,
+                             similarity_score: float = 1.0, confidence_score: float = 1.0) -> None:
         """
-        Add an entity mention to an existing cluster.
+        Add an entity mention to an existing cluster with its scores.
 
         Args:
             cluster_id: The target cluster.
             entity: The entity to add.
+            similarity_score: Similarity against the cluster representative.
+            confidence_score: Confidence score for this assignment.
         """
         ...
 
@@ -260,19 +263,21 @@ class InMemoryStorage(StorageBackend):
         self._clusters[cluster.cluster_id] = cluster
         logger.info("storage-create_cluster id=%.20s type=%s", cluster.cluster_id, cluster.entity_type)
 
-    def add_entity_to_cluster(self, cluster_id: str, entity: StoredEntity) -> None:
+    def add_entity_to_cluster(self, cluster_id: str, entity: StoredEntity,
+                             similarity_score: float = 1.0, confidence_score: float = 1.0) -> None:
         cluster = self._clusters.get(cluster_id)
         if cluster is None:
             raise ValueError(f"Cluster not found: {cluster_id}")
-        # Add as a ClusterMember reference (scores are set by the engine)
         member = ClusterMember(
             source_id=entity.source_id,
             request_id=entity.request_id,
             entity_type=entity.entity_type,
+            similarity_score=similarity_score,
+            confidence_score=confidence_score,
         )
         cluster.members.append(member)
         entity.cluster_id = cluster_id
-        logger.info("storage-add_entity_to_cluster cluster=%.20s members=%d", cluster_id, len(cluster.members))
+        logger.info("storage-add_entity_to_cluster cluster=%.20s members=%d sim=%.4f", cluster_id, len(cluster.members), similarity_score)
 
     def store_cluster_embedding(self, cluster_id: str, embedding: list[float]) -> None:
         cluster = self._clusters.get(cluster_id)

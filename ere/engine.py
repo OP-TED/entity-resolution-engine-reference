@@ -405,15 +405,13 @@ class ResolutionEngine:
             )
             self._storage.store_entity(stored_entity)
 
-            # Add member with scores against the representative
-            member = ClusterMember(
-                source_id=entity_mention.identifier.source_id,
-                request_id=entity_mention.identifier.request_id,
-                entity_type=entity_type,
+            # Persist the new member with its scores against the representative
+            self._storage.add_entity_to_cluster(
+                best_cluster.cluster_id,
+                stored_entity,
                 similarity_score=best_score,
                 confidence_score=best_score,
             )
-            best_cluster.members.append(member)
 
             # Build candidate list (up to max_candidates)
             for cluster, score in scored_clusters[: self._config.max_candidates]:
