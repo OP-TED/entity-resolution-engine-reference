@@ -199,6 +199,25 @@ class StorageBackend(ABC):
         ...
 
     @abstractmethod
+    def remove_entity_from_cluster(
+        self, cluster_id: str, source_id: str, request_id: str, entity_type: str
+    ) -> None:
+        """
+        Remove an entity mention from a cluster's member list.
+
+        Used during re-resolution when a curator rejects a placement and the
+        entity needs to move to a different cluster. If the entity is not a
+        member of the cluster, this is a no-op.
+
+        Args:
+            cluster_id: The cluster to remove the entity from.
+            source_id: Entity's source ID.
+            request_id: Entity's request ID.
+            entity_type: Entity's type.
+        """
+        ...
+
+    @abstractmethod
     def store_cluster_embedding(self, cluster_id: str, embedding: list[float]) -> None:
         """
         Store or update the vector embedding for a cluster.
@@ -278,6 +297,24 @@ class InMemoryStorage(StorageBackend):
         cluster.members.append(member)
         entity.cluster_id = cluster_id
         logger.info("storage-add_entity_to_cluster cluster=%.20s members=%d sim=%.4f", cluster_id, len(cluster.members), similarity_score)
+
+    def remove_entity_from_cluster(
+        self, cluster_id: str, source_id: str, request_id: str, entity_type: str
+    ) -> None:
+        cluster = self._clusters.get(cluster_id)
+        if cluster is None:
+            return
+        original_count = len(cluster.members)
+        cluster.members = [
+            m for m in cluster.members
+            if not (m.source_id == source_id and m.request_id == request_id and m.entity_type == entity_type)
+        ]
+        removed = original_count - len(cluster.members)
+        if removed:
+            logger.info(
+                "storage-remove_entity_from_cluster cluster=%.20s entity=%s/%s removed=%d remaining=%d",
+                cluster_id, source_id, request_id, removed, len(cluster.members),
+            )
 
     def store_cluster_embedding(self, cluster_id: str, embedding: list[float]) -> None:
         cluster = self._clusters.get(cluster_id)

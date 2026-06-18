@@ -22,6 +22,8 @@ service:
   # are rejected with an EREErrorResponse.
   # Add or remove types based on what your ERE implementation can handle.
   supported_entity_types:
+    - "ORGANIZATION"
+    - "PERSON"
     - "http://www.w3.org/ns/org#Organization"
     - "http://xmlns.com/foaf/0.1/Person"
 
@@ -40,8 +42,8 @@ messaging:
     password: "changeme"
     # Channel/queue names for the ERS–ERE contract.
     # These must match what the ERS publishes to / consumes from.
-    request_channel: "ere:requests"
-    response_channel: "ere:responses"
+    request_channel: "ere_requests"
+    response_channel: "ere_responses"
   # Maximum seconds to wait on BLPOP before re-checking the shutdown flag.
   # Lower values = faster shutdown response. Higher values = less CPU usage.
   poll_timeout: 5
@@ -55,10 +57,10 @@ clustering:
   # Entities below this threshold create a new singleton cluster.
   # Higher = stricter matching (fewer false positives, more singletons).
   # Lower = looser matching (more merges, risk of false positives).
-  similarity_threshold: 0.75
+  similarity_threshold: 0.85
   # Confidence threshold for including a cluster in the candidate list.
   # Clusters scoring below this are excluded from the response entirely.
-  confidence_threshold: 0.5
+  confidence_threshold: 0.70
   # Maximum number of candidate clusters to return per response.
   # ERS selects positionally (candidates[0] is the primary assignment).
   max_candidates: 5
@@ -166,48 +168,47 @@ limits:
 # - When no property_extraction section is present for a given entity type,
 #   the system falls back to embedding the full content string directly.
 property_extraction:
-  "http://www.w3.org/ns/org#Organization":
+  ORGANIZATION:
     - name: "legal_name"
       xpath: "org:Organization/epo:hasLegalName"
       weight: 5.0
       filter: ["trim", "uppercase", "strip_company_suffixes", "strip_dots"]
-
     - name: "legal_identifier"
       xpath: "org:Organization/epo:hasLegalIdentifier"
-      weight: 4.0
+      weight: 1.0
       filter: ["uppercase", "alphanumeric"]
-
     - name: "email"
       xpath: "epo:hasPrimaryContactPoint/cccev:email"
       weight: 1.0
       filter: ["strip_spaces", "lowercase"]
-
     - name: "telephone"
       xpath: "epo:hasPrimaryContactPoint/cccev:telephone"
       weight: 1.0
       filter: ["strip_telephone_chars"]
-
     - name: "country_code"
       xpath: "cccev:registeredAddress/epo:hasCountryCode"
       weight: 0.5
-      filter: ["trim", "uppercase"]
-
+      filter: ["trim", "last_part_of_url"]
     - name: "nuts_code"
       xpath: "cccev:registeredAddress/epo:hasNutsCode"
       weight: 0.5
-      filter: ["trim", "uppercase"]
-
+      filter: ["trim", "last_part_of_url"]
     - name: "post_code"
       xpath: "cccev:registeredAddress/locn:postCode"
       weight: 0.5
       filter: ["uppercase", "alphanumeric"]
-
     - name: "post_name"
       xpath: "cccev:registeredAddress/locn:postName"
       weight: 1.0
       filter: ["uppercase", "remove_special_characters", "strip_dots", "strip_spaces"]
-
     - name: "full_address"
       xpath: "cccev:registeredAddress//locn:fullAddress"
       weight: 1.0
       filter: ["uppercase", "remove_special_characters", "strip_dots", "strip_spaces"]
+
+# ─── Operational Limits ─────────────────────────────────────────────────────
+limits:
+  # Maximum entity content size in bytes. Larger payloads are rejected.
+  max_content_size: 1048576  # 1 MB
+  # Processing timeout in seconds (per request).
+  processing_timeout: 25

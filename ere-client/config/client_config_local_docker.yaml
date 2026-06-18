@@ -3,8 +3,8 @@ redis:
   port: 6380
   db: 0
   password: "changeme"
-  request_channel: "ere:requests"
-  response_channel: "ere:responses"
+  request_channel: "ere_requests"
+  response_channel: "ere_responses"
 
 defaults:
   source_id: "ere-client"

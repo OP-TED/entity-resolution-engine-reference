@@ -363,6 +363,31 @@ class PostgresStorage(StorageBackend):
         entity.cluster_id = cluster_id
         self.store_entity(entity)
 
+    def remove_entity_from_cluster(
+        self, cluster_id: str, source_id: str, request_id: str, entity_type: str
+    ) -> None:
+        """
+        Remove an entity mention from a cluster by clearing its cluster_id.
+
+        In the relational model, cluster membership is tracked via the entity's
+        cluster_id column. Removing membership means setting cluster_id to NULL.
+        """
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE entities
+                SET cluster_id = NULL
+                WHERE source_id = %s AND request_id = %s AND entity_type = %s
+                  AND cluster_id = %s
+                """,
+                (source_id, request_id, entity_type, cluster_id),
+            )
+            if cur.rowcount > 0:
+                logger.info(
+                    "storage-remove_entity_from_cluster cluster=%.20s entity=%s/%s",
+                    cluster_id, source_id, request_id,
+                )
+
     def clear_all(self) -> None:
         """
         Remove all stored data (used for rebuild operations).

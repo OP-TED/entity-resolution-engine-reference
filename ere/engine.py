@@ -308,6 +308,27 @@ class ResolutionEngine:
             len(content),
         )
 
+        # ── Re-resolution detection ────────────────────────────────────────
+        # If this entity was previously resolved (exists in storage), remove it
+        # from its old cluster before re-resolving. This ensures clean cluster
+        # membership when curators reject decisions and trigger re-evaluation.
+        previous_entity = self._storage.get_entity(
+            entity_mention.identifier.source_id,
+            entity_mention.identifier.request_id,
+            entity_type,
+        )
+        if previous_entity and previous_entity.cluster_id:
+            logger.info(
+                "engine-resolve RE_RESOLUTION detected, removing from old cluster=%.20s",
+                previous_entity.cluster_id,
+            )
+            self._storage.remove_entity_from_cluster(
+                previous_entity.cluster_id,
+                previous_entity.source_id,
+                previous_entity.request_id,
+                previous_entity.entity_type,
+            )
+
         # Generate embedding — use property pipeline for TTL content if available
         embedding = None
         parsed_representation = None
@@ -444,24 +465,34 @@ class ResolutionEngine:
             )
             self._storage.store_entity(stored_entity)
 
-            # The founding entity is the representative (score 1.0 against itself)
-            founder_member = ClusterMember(
-                source_id=entity_mention.identifier.source_id,
-                request_id=entity_mention.identifier.request_id,
-                entity_type=entity_type,
-                similarity_score=1.0,
-                confidence_score=1.0,
-            )
+            # Check if the cluster already exists (re-resolution of the same entity
+            # produces the same deterministic canonical ID)
+            existing = self._storage.get_cluster(new_cluster_id)
+            if existing:
+                logger.info("engine-resolve REUSE_EXISTING_SINGLETON id=%.20s", new_cluster_id)
+                self._storage.add_entity_to_cluster(
+                    new_cluster_id, stored_entity,
+                    similarity_score=1.0, confidence_score=1.0,
+                )
+            else:
+                # The founding entity is the representative (score 1.0 against itself)
+                founder_member = ClusterMember(
+                    source_id=entity_mention.identifier.source_id,
+                    request_id=entity_mention.identifier.request_id,
+                    entity_type=entity_type,
+                    similarity_score=1.0,
+                    confidence_score=1.0,
+                )
 
-            new_cluster = Cluster(
-                cluster_id=new_cluster_id,
-                entity_type=entity_type,
-                members=[founder_member],
-                representative_content=content,
-                representative_source_id=entity_mention.identifier.source_id,
-                representative_request_id=entity_mention.identifier.request_id,
-            )
-            self._storage.create_cluster(new_cluster)
+                new_cluster = Cluster(
+                    cluster_id=new_cluster_id,
+                    entity_type=entity_type,
+                    members=[founder_member],
+                    representative_content=content,
+                    representative_source_id=entity_mention.identifier.source_id,
+                    representative_request_id=entity_mention.identifier.request_id,
+                )
+                self._storage.create_cluster(new_cluster)
 
             candidates.append(
                 ClusterReference(
