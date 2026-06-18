@@ -23,7 +23,10 @@ service:
   version: "0.1.0"
   # Entity types this ERE instance can resolve.
   # Requests for types not in this list receive an EREErrorResponse.
+  # Accepts both short labels (as sent by the ERS tester) and full RDF URIs.
   supported_entity_types:
+    - "ORGANIZATION"
+    - "PERSON"
     - "http://www.w3.org/ns/org#Organization"
     - "http://xmlns.com/foaf/0.1/Person"
 
@@ -34,13 +37,13 @@ messaging:
   redis:
     # "redis" is the Docker Compose service name — resolved via Docker DNS.
     # Change this to an IP/hostname if connecting to an external Redis.
-    host: "redis"
+    host: "ersys-redis"
     port: 6379
     db: 0
     password: "changeme"
     # Channel names must match what the ERS publishes/consumes.
-    request_channel: "ere:requests"
-    response_channel: "ere:responses"
+    request_channel: "ere_requests"
+    response_channel: "ere_responses"
   # Seconds to wait on BLPOP before re-checking the shutdown flag.
   poll_timeout: 5
 
@@ -61,7 +64,7 @@ storage:
   # service-name hostname exposed by Compose.
   backend: "mongodb"
   mongodb:
-    uri: "mongodb://mongodb:27017"
+    uri: "mongodb://ere:ere_dev_password@mongodb:27017/ere_prototype?authSource=admin&directConnection=true"
     database: "ere_prototype"
     entities_collection: "entities"
     clusters_collection: "clusters"
@@ -89,23 +92,43 @@ embedding:
 
 # ─── Property Extraction ────────────────────────────────────────────────────
 property_extraction:
-  "http://www.w3.org/ns/org#Organization":
+  ORGANIZATION:
     - name: "legal_name"
       xpath: "org:Organization/epo:hasLegalName"
-      weight: 3.0
-      filter: ["trim", "lowercase"]
-    - name: "buyer_legal_type"
-      xpath: "org:Organization/epo:hasBuyerLegalType"
+      weight: 5.0
+      filter: ["trim", "uppercase", "strip_company_suffixes", "strip_dots"]
+    - name: "legal_identifier"
+      xpath: "org:Organization/epo:hasLegalIdentifier"
       weight: 1.0
-      filter: "trim"
-    - name: "main_activity"
-      xpath: "org:Organization/epo:hasMainActivity"
-      weight: 1.5
-      filter: "trim"
-    - name: "identifier"
-      xpath: "org:Organization/adms:identifier"
-      weight: 2.0
-      filter: ["trim", "remove_special_characters"]
+      filter: ["uppercase", "alphanumeric"]
+    - name: "email"
+      xpath: "epo:hasPrimaryContactPoint/cccev:email"
+      weight: 0.1
+      filter: ["strip_spaces", "lowercase"]
+    - name: "telephone"
+      xpath: "epo:hasPrimaryContactPoint/cccev:telephone"
+      weight: 0.1
+      filter: ["strip_telephone_chars"]
+    - name: "country_code"
+      xpath: "cccev:registeredAddress/epo:hasCountryCode"
+      weight: 1.0
+      filter: ["trim", "last_part_of_url"]
+    - name: "nuts_code"
+      xpath: "cccev:registeredAddress/epo:hasNutsCode"
+      weight: 0.1
+      filter: ["trim", "last_part_of_url"]
+    - name: "post_code"
+      xpath: "cccev:registeredAddress/locn:postCode"
+      weight: 0.1
+      filter: ["uppercase", "alphanumeric"]
+    - name: "post_name"
+      xpath: "cccev:registeredAddress/locn:postName"
+      weight: 0.1
+      filter: ["uppercase", "remove_special_characters", "strip_dots", "strip_spaces"]
+    - name: "full_address"
+      xpath: "cccev:registeredAddress//locn:fullAddress"
+      weight: 0.1
+      filter: ["uppercase", "remove_special_characters", "strip_dots"]
 
 # ─── Operational Limits ─────────────────────────────────────────────────────
 limits:

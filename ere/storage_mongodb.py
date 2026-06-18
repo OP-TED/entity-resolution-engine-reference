@@ -33,7 +33,7 @@ import logging
 from typing import Optional
 
 from ere.config import StorageMongoConfig
-from ere.storage import Cluster, StorageBackend, StoredEntity
+from ere.storage import Cluster, ClusterMember, StorageBackend, StoredEntity
 
 logger = logging.getLogger(__name__)
 
@@ -248,30 +248,36 @@ class MongoDBStorage(StorageBackend):
         Create a new cluster document in MongoDB.
 
         Members are stored as embedded documents within the cluster.
-        The embedding is included in the initial insert — no separate update needed.
         """
         doc = {
             "cluster_id": cluster.cluster_id,
             "entity_type": cluster.entity_type,
             "representative_content": cluster.representative_content,
-            "members": [self._entity_to_doc(m) for m in cluster.members],
-            "embedding": cluster.embedding,
+            "representative_source_id": cluster.representative_source_id,
+            "representative_request_id": cluster.representative_request_id,
+            "members": [self._member_to_doc(m) for m in cluster.members],
         }
 
         self._clusters.insert_one(doc)
 
-    def add_entity_to_cluster(self, cluster_id: str, entity: StoredEntity) -> None:
+    def add_entity_to_cluster(self, cluster_id: str, entity: StoredEntity,
+                             similarity_score: float = 1.0, confidence_score: float = 1.0) -> None:
         """
         Add an entity mention to an existing cluster.
 
-        Uses $push to append to the members array and updates the
-        representative content atomically.
+        Uses $push to append a ClusterMember reference to the members array.
         """
+        member = ClusterMember(
+            source_id=entity.source_id,
+            request_id=entity.request_id,
+            entity_type=entity.entity_type,
+            similarity_score=similarity_score,
+            confidence_score=confidence_score,
+        )
         result = self._clusters.update_one(
             {"cluster_id": cluster_id},
             {
-                "$push": {"members": self._entity_to_doc(entity)},
-                "$set": {"representative_content": entity.content},
+                "$push": {"members": self._member_to_doc(member)},
             },
         )
 
@@ -281,6 +287,33 @@ class MongoDBStorage(StorageBackend):
         # Also update the entity's cluster_id in the entities collection
         entity.cluster_id = cluster_id
         self.store_entity(entity)
+
+    def remove_entity_from_cluster(
+        self, cluster_id: str, source_id: str, request_id: str, entity_type: str
+    ) -> None:
+        """
+        Remove an entity mention from a cluster's member list.
+
+        Uses $pull to remove the matching member from the members array.
+        No-op if the cluster doesn't exist or the entity isn't a member.
+        """
+        result = self._clusters.update_one(
+            {"cluster_id": cluster_id},
+            {
+                "$pull": {
+                    "members": {
+                        "source_id": source_id,
+                        "request_id": request_id,
+                        "entity_type": entity_type,
+                    }
+                }
+            },
+        )
+        if result.modified_count > 0:
+            logger.info(
+                "storage-remove_entity_from_cluster cluster=%.20s entity=%s/%s",
+                cluster_id, source_id, request_id,
+            )
 
     def store_cluster_embedding(self, cluster_id: str, embedding: list[float]) -> None:
         """Store or update the vector embedding for a cluster document."""
@@ -411,6 +444,28 @@ class MongoDBStorage(StorageBackend):
         }
 
     @staticmethod
+    def _member_to_doc(member: "ClusterMember") -> dict:
+        """Convert a ClusterMember to a MongoDB-compatible document."""
+        return {
+            "source_id": member.source_id,
+            "request_id": member.request_id,
+            "entity_type": member.entity_type,
+            "similarity_score": member.similarity_score,
+            "confidence_score": member.confidence_score,
+        }
+
+    @staticmethod
+    def _doc_to_member(doc: dict) -> "ClusterMember":
+        """Convert a MongoDB document to a ClusterMember."""
+        return ClusterMember(
+            source_id=doc["source_id"],
+            request_id=doc["request_id"],
+            entity_type=doc["entity_type"],
+            similarity_score=doc.get("similarity_score", 1.0),
+            confidence_score=doc.get("confidence_score", 1.0),
+        )
+
+    @staticmethod
     def _doc_to_entity(doc: dict) -> StoredEntity:
         """Convert a MongoDB document to a StoredEntity."""
         return StoredEntity(
@@ -426,11 +481,12 @@ class MongoDBStorage(StorageBackend):
 
     def _doc_to_cluster(self, doc: dict) -> Cluster:
         """Convert a MongoDB document to a Cluster with its members."""
-        members = [self._doc_to_entity(m) for m in doc.get("members", [])]
+        members = [self._doc_to_member(m) for m in doc.get("members", [])]
         return Cluster(
             cluster_id=doc["cluster_id"],
             entity_type=doc["entity_type"],
             members=members,
             representative_content=doc.get("representative_content"),
-            embedding=doc.get("embedding"),
+            representative_source_id=doc.get("representative_source_id"),
+            representative_request_id=doc.get("representative_request_id"),
         )

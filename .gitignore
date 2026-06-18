@@ -34,3 +34,16 @@ data/
 # OS
 .DS_Store
 Thumbs.db
+
+# AI
+.claude
+.kiro
+
+# Tools
+.hypothesis
+.caches
+.cache/
+
+# MongoDB secrets (generated at deploy time)
+config/mongodb/keyfile
+config/mongodb/mongot-passwordFile

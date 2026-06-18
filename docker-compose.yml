@@ -41,9 +41,8 @@ services:
       - ./config:/app/config:ro
     environment:
       # Path to the YAML config file inside the container.
-      # Defaults to the standard in-memory config for `make docker-up`.
-      # Override with ERE_CONFIG to select the Redis-backed config explicitly.
-      - ERE_CONFIG=${ERE_CONFIG:-/app/config/ere_config.yaml}
+      # Uses the Docker-specific config that references services by container name.
+      - ERE_CONFIG=${ERE_CONFIG:-/app/config/ere_config_docker.yaml}
       # Redis host override. Defaults to "redis" (Docker service name).
       # Set to an IP/hostname when connecting to an external Redis.
       - ERE_REDIS_HOST=${ERE_REDIS_HOST:-redis}
@@ -119,11 +118,19 @@ services:
       - ere-network
 
   # ─── MongoDB (optional — activate with --profile mongodb) ───────────────
-  # MongoDB 8.x document store for the MongoDB storage backend.
+  # MongoDB Community 8.2+ with Vector Search via mongot sidecar.
+  # Runs as a single-node replica set (required for mongot change streams).
+  #
+  # Architecture:
+  #   mongod (ere-mongodb) ←→ mongot (ere-mongot) via gRPC on port 27028
+  #   mongot syncs data and maintains vector search indexes
+  #   $vectorSearch aggregation queries are served by mongot
+  #
   # Note: MongoDB is licensed under SSPL. For an OSI-compatible alternative,
-  # replace this with FerretDB (Apache 2.0) which is wire-protocol compatible.
+  # replace this with FerretDB (Apache 2.0) which is wire-protocol compatible
+  # (but does not support $vectorSearch).
   mongodb:
-    image: mongo:8
+    image: mongodb/mongodb-community-server:8.2-ubuntu2204
     container_name: ere-mongodb
     profiles:
       - mongodb
@@ -133,16 +140,78 @@ services:
       - "${MONGODB_PORT:-27017}:27017"
     volumes:
       - mongodb-data:/data/db
+      - ./config/mongodb/mongod.conf:/etc/mongod.conf:ro
+      - ./config/mongodb/keyfile:/etc/mongodb/keyfile:ro
     environment:
-      # No authentication by default (development mode).
-      # For production, set MONGO_INITDB_ROOT_USERNAME and MONGO_INITDB_ROOT_PASSWORD.
-      - MONGO_INITDB_DATABASE=ere_prototype
+      # Mitigate tcmalloc/rseq issue on kernel >= 6.19 (OrbStack, newer Linux)
+      - GLIBC_TUNABLES=glibc.pthread.rseq=0
+    # Bypass the entrypoint's kernel version check by invoking mongod directly.
+    # The entrypoint refuses to start on kernel >= 6.19 due to a tcmalloc issue,
+    # but setting GLIBC_TUNABLES=glibc.pthread.rseq=0 makes it safe.
+    entrypoint: ["mongod"]
+    command: ["--config", "/etc/mongod.conf"]
     healthcheck:
-      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      test: ["CMD", "mongosh", "--quiet", "--eval", "try { rs.status().ok } catch(e) { 0 }"]
       interval: 10s
       timeout: 5s
-      retries: 5
-      start_period: 10s
+      retries: 10
+      start_period: 15s
+    networks:
+      - ere-network
+
+  # ─── MongoDB Init (one-shot) ────────────────────────────────────────────
+  # Initializes the replica set and creates the mongotUser + ere users.
+  # Runs inside the mongodb container using the localhost exception.
+  # Runs once then exits (restart: "no").
+  mongodb-init:
+    image: mongodb/mongodb-community-server:8.2-ubuntu2204
+    container_name: ere-mongodb-init
+    profiles:
+      - mongodb
+      - full
+    restart: "no"
+    depends_on:
+      mongodb:
+        condition: service_started
+    # Run the init script inside the same network namespace as mongodb
+    # via docker exec equivalent — use network_mode to access localhost
+    network_mode: "service:mongodb"
+    volumes:
+      - ./config/mongodb/docker-entrypoint-initdb.sh:/scripts/init.sh:ro
+    environment:
+      - MONGODB_USER=${MONGODB_USER:-admin}
+      - MONGODB_PASSWORD=${MONGODB_PASSWORD:-ere_dev_password}
+    entrypoint: ["bash", "/scripts/init.sh"]
+
+  # ─── mongot (Vector Search sidecar) ────────────────────────────────────
+  # The mongot process syncs data from mongod and serves $vectorSearch
+  # and $search queries. Requires the replica set to be initialized and
+  # the mongotUser to exist before starting.
+  mongot:
+    image: mongodb/mongodb-community-search:latest
+    container_name: ere-mongot
+    profiles:
+      - mongodb
+      - full
+    restart: unless-stopped
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      mongodb-init:
+        condition: service_completed_successfully
+    volumes:
+      - mongot-data:/data/mongot
+      - ./config/mongodb/mongot.conf:/mongot-community/config.default.yml:ro
+      - ./config/mongodb/mongot-passwordFile:/etc/mongot/passwordFile:ro
+    ports:
+      - "${MONGOT_HEALTH_PORT:-28080}:8080"   # mongot health endpoint
+      - "${MONGOT_METRICS_PORT:-29946}:9946"   # mongot metrics
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     networks:
       - ere-network
 
@@ -161,8 +230,8 @@ services:
       # Map Mongo Express web UI port to host.
       - "${MONGO_EXPRESS_PORT:-8081}:8081"
     environment:
-      # Connect to the MongoDB service by Docker service name.
-      ME_CONFIG_MONGODB_URL: "mongodb://mongodb:27017"
+      # Connect to the MongoDB replica set (with auth).
+      ME_CONFIG_MONGODB_URL: "mongodb://admin:ere_dev_password@mongodb:27017/?authSource=admin&directConnection=true"
       # Basic auth for the web UI (development defaults).
       ME_CONFIG_BASICAUTH_USERNAME: ${MONGO_EXPRESS_USER:-admin}
       ME_CONFIG_BASICAUTH_PASSWORD: ${MONGO_EXPRESS_PASSWORD:-admin}
@@ -237,14 +306,17 @@ volumes:
     driver: local
   mongodb-data:
     driver: local
+  mongot-data:
+    driver: local
   postgres-data:
     driver: local
   pgadmin-data:
     driver: local
 
 # ─── Networks ──────────────────────────────────────────────────────────────────
-# Bridge network for inter-container communication.
-# Services reference each other by service name (e.g., "redis" as hostname).
+# Uses the external network created by the ERS stack so that the ERE container
+# can reach the shared Redis (ersys-redis) and other ERS services.
 networks:
   ere-network:
-    driver: bridge
+    name: ersys-local
+    external: true

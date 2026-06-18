@@ -13,8 +13,8 @@ redis:
   db: 0
   password: "changeme"
   # Channel names — must match the ERE service configuration.
-  request_channel: "ere:requests"
-  response_channel: "ere:responses"
+  request_channel: "ere_requests"
+  response_channel: "ere_responses"
 
 # ─── Request Defaults ────────────────────────────────────────────────────────
 # Default values used when not explicitly provided via CLI flags.

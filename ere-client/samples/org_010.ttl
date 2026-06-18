@@ -6,10 +6,8 @@
 
 <http://data.europa.eu/a4g/resource/d012e345-6789-f012-0123-4abcdef56789-10/Organization/ORG-0010>
     a org:Organization ;
-    epo:hasLegalName "ENVIRONMENTAL PROTECTION AND ENERGY EFFICIENCY FUND"@en ,
-                     "FOND ZA ZAŠTITU OKOLIŠA I ENERGETSKU UČINKOVITOST"@hr ,
-                     "FONDO PER LA PROTEZIONE AMBIENTALE ED EFFICIENZA ENERGETICA"@it ;
-    epo:hasLegalIdentifier "HR-60753488862" ;
+    epo:hasLegalName "Villmond Luxembourg SaRL"@en ;
+    epo:hasLegalIdentifier "LU-1966050615690" ;
     epo:hasBuyerLegalType <http://publications.europa.eu/resource/authority/buyer-legal-type/body-pl> ;
     epo:hasMainActivity <http://publications.europa.eu/resource/authority/main-activity/env-pro> ;
     epo:hasPrimaryContactPoint <http://data.europa.eu/a4g/resource/d012e345-10/ContactPoint/CP-0010> ;
@@ -18,13 +16,13 @@
 
 <http://data.europa.eu/a4g/resource/d012e345-10/ContactPoint/CP-0010>
     a epo:ContactPoint ;
-    cccev:email "nabava@fzoeu.hr" ;
-    cccev:telephone "+385 (1) 539-1800" .
+    cccev:email "info@villmond.lu" ;
+    cccev:telephone "+352 691 145857" .
 
 <http://data.europa.eu/a4g/resource/d012e345-10/Address/ADDR-0010>
     a locn:Address ;
-    epo:hasCountryCode <http://publications.europa.eu/resource/authority/country/HRV> ;
-    epo:hasNutsCode <http://data.europa.eu/nuts/code/HR050> ;
-    locn:postCode "10000" ;
-    locn:postName "Zagreb" ;
-    locn:fullAddress "Radnička cesta 80, 10000 Zagreb, Hrvatska" .
+    epo:hasCountryCode <http://publications.europa.eu/resource/authority/country/LUX> ;
+    epo:hasNutsCode <http://data.europa.eu/nuts/code/LU001> ;
+    locn:postCode "8365" ;
+    locn:postName "Hwgen" ;
+    locn:fullAddress "1, Jeckelsgaass" .

@@ -60,8 +60,8 @@ sequenceDiagram
     participant Storage as StorageBackend
     participant Embedder as HuggingFaceEmbedder
 
-    Client->>Redis: RPUSH ere:requests (JSON)
-    Redis-->>Service: BLPOP ere:requests
+    Client->>Redis: RPUSH ere_requests (JSON)
+    Redis-->>Service: BLPOP ere_requests
     Service->>Service: _validate_request()
     Service->>Engine: resolve(entity_mention, proposed, excluded)
     Engine->>Embedder: embed(content)
@@ -77,8 +77,8 @@ sequenceDiagram
         Engine->>Storage: store_entity + create_cluster
     end
     Engine-->>Service: ResolutionResult(candidates)
-    Service->>Redis: RPUSH ere:responses (JSON)
-    Redis-->>Client: BLPOP ere:responses
+    Service->>Redis: RPUSH ere_responses (JSON)
+    Redis-->>Client: BLPOP ere_responses
 ```
 
 > For the full set of diagrams (error handling, CLI interactions, storage operations, messaging layer), see [docs/sequence-diagrams.md](docs/sequence-diagrams.md).
@@ -117,8 +117,12 @@ Detailed documentation is available in the [`docs/`](docs/) folder:
 | `ere/engine.py` | Core resolution/clustering logic with pluggable similarity algorithms |
 | `ere/messaging.py` | Transport layer (InMemory for testing, Redis for production) |
 | `ere/storage.py` | Storage interface, in-memory backend, and factory |
-| `ere/storage_mongodb.py` | MongoDB persistent storage backend |
+| `ere/storage_mongodb.py` | MongoDB persistent storage backend with vector search |
 | `ere/storage_postgres.py` | PostgreSQL + pgvector persistent storage backend |
+| `ere/property_extraction.py` | Weighted property extraction pipeline for RDF/TTL content |
+| `ere/preprocessing.py` | Text normalization filters (uppercase, strip suffixes, etc.) |
+| `ere/rdf_parser.py` | RDF/Turtle parser for extracting properties via XPath selectors |
+| `ere/embedder.py` | HuggingFace sentence-transformers embedding generation |
 | `ere/service.py` | Top-level orchestration: validation, resolution, response publishing |
 | `ere/traffic.py` | Structured, colour-coded traffic logging for all incoming/outgoing messages |
 | `ere/main.py` | Entry point: consumer loop with startup banner and graceful shutdown |
@@ -169,7 +173,7 @@ make docker-up
 # Start ERE + Redis
 make docker-up-redis
 
-# Start ERE + MongoDB + Mongo Express
+# Start ERE + MongoDB + Vector Search + Mongo Express
 make docker-up-mongodb
 
 # Start ERE + PostgreSQL (pgvector)
@@ -185,6 +189,24 @@ make docker-logs
 make docker-down
 ```
 
+### MongoDB with Vector Search (first-time setup)
+
+The MongoDB profile uses MongoDB Community Server 8.2 with a `mongot` sidecar for native `$vectorSearch` support. Before first use:
+
+```bash
+# Generate keyfile and mongot password (one-time)
+bash config/mongodb/generate-secrets.sh
+
+# Start the MongoDB profile
+docker compose --profile mongodb up -d
+```
+
+The stack will:
+1. Start MongoDB 8.2 as a single-node replica set
+2. Run an init container to create the replica set + users (admin, mongotUser, ere)
+3. Start the mongot sidecar (connects to mongod, syncs data for vector search)
+4. Start the ERE service and Mongo Express GUI
+
 ## Docker Deployment
 
 ### Profiles
@@ -196,7 +218,7 @@ The `docker-compose.yml` uses Docker Compose profiles to make Redis and Redis In
 | _(none)_ | ERE only | In-memory testing, no external deps |
 | `redis` | ERE + Redis | Production-like messaging |
 | `redis-insight` | ERE + Redis + Redis Insight | Development with Redis GUI |
-| `mongodb` | ERE + MongoDB + Mongo Express | MongoDB storage with GUI |
+| `mongodb` | ERE + MongoDB + mongot + init + Mongo Express | MongoDB storage with vector search |
 | `postgres` | ERE + PostgreSQL + pgAdmin | pgvector storage with GUI |
 | `full` | All services | Full development/testing stack |
 
@@ -218,16 +240,18 @@ docker compose -f docker-compose.yml -f docker-compose.redis.yml up -d
 
 ### Connecting to an External Redis
 
-If your ERS already runs a Redis instance, you don't need the containerized one. Simply:
+If your ERS already runs a Redis instance (e.g., `ersys-redis` on the `ersys-local` network), you don't need the containerized one. Simply:
 
-1. Edit `config/ere_config.yaml` (or create a custom config):
+1. Edit `config/ere_config_docker.yaml`:
    ```yaml
    messaging:
      backend: "redis"
      redis:
-       host: "your-redis-host"
+       host: "ersys-redis"
        port: 6379
        db: 0
+       request_channel: "ere_requests"
+       response_channel: "ere_responses"
    ```
 
 2. Start only the ERE container:
@@ -237,7 +261,7 @@ If your ERS already runs a Redis instance, you don't need the containerized one.
 
 Or override via environment variable:
 ```bash
-ERE_REDIS_HOST=192.168.1.100 docker compose up -d ere
+ERE_REDIS_HOST=ersys-redis docker compose up -d ere
 ```
 
 ### Ports
@@ -247,6 +271,8 @@ ERE_REDIS_HOST=192.168.1.100 docker compose up -d ere
 | Redis | 6379 | `REDIS_PORT` |
 | Redis Insight | 5540 | `REDISINSIGHT_PORT` |
 | MongoDB | 27017 | `MONGODB_PORT` |
+| mongot health | 28080 | `MONGOT_HEALTH_PORT` |
+| mongot metrics | 29946 | `MONGOT_METRICS_PORT` |
 | Mongo Express | 8081 | `MONGO_EXPRESS_PORT` |
 | PostgreSQL | 5432 | `POSTGRES_PORT` |
 | pgAdmin | 5050 | `PGADMIN_PORT` |
@@ -257,7 +283,7 @@ When running with the `redis-insight` or `full` profile, Redis Insight is availa
 - Host: `redis` (Docker network) or `localhost` (if accessing from host)
 - Port: `6379`
 
-This lets you inspect the request/response queues (`ere:requests`, `ere:responses`) in real time.
+This lets you inspect the request/response queues (`ere_requests`, `ere_responses`) in real time.
 
 ### Mongo Express
 
@@ -289,6 +315,7 @@ This lets you browse ERE tables (`entities`, `clusters`), inspect pgvector embed
 | `redis-data` | Redis persistence (AOF) |
 | `redisinsight-data` | Redis Insight configuration |
 | `mongodb-data` | MongoDB document storage |
+| `mongot-data` | mongot vector search index data |
 | `postgres-data` | PostgreSQL data directory |
 | `pgadmin-data` | pgAdmin configuration and saved servers |
 
@@ -312,19 +339,29 @@ storage:
 
 ### MongoDB
 
-Document-based storage using MongoDB 8.x. Stores entities and clusters as JSON documents with indexed queries on the identification triad.
+Document-based storage using MongoDB Community Server 8.2+ with native `$vectorSearch` via the `mongot` sidecar process. Stores entities and clusters as JSON documents with vector search indexes for efficient approximate nearest-neighbor similarity queries at scale.
 
 ```yaml
 storage:
   backend: "mongodb"
   mongodb:
-    uri: "mongodb://localhost:27017"
+    uri: "mongodb://ere:ere_dev_password@mongodb:27017/ere_prototype?authSource=admin&directConnection=true"
     database: "ere_prototype"
 ```
 
 Install the driver: `poetry install --extras mongodb`
 
 Docker: `docker compose --profile mongodb up -d`
+
+**Setup:** Requires a one-time secret generation step — see [MongoDB with Vector Search](#mongodb-with-vector-search-first-time-setup) above.
+
+**Architecture:** The MongoDB profile runs 4 containers:
+- `ere-mongodb` — MongoDB 8.2 as a single-node replica set with keyfile auth
+- `ere-mongodb-init` — One-shot container that initializes the replica set and creates users
+- `ere-mongot` — The vector search sidecar (syncs data via change streams, serves `$vectorSearch`)
+- `ere-mongo-express` — Web GUI for inspecting documents
+
+**Vector Search:** When mongot is available, the storage layer creates vector search indexes on the `entities` and `clusters` collections automatically. The engine uses `$vectorSearch` for similarity queries instead of loading all embeddings into memory.
 
 **Licensing note:** MongoDB 8.x is licensed under the [Server Side Public License (SSPL)](https://www.mongodb.com/licensing/server-side-public-license), which is NOT an OSI-approved open-source license. The SSPL imposes restrictions on offering MongoDB as a managed service. If SSPL compliance is a concern for your deployment, see the FerretDB alternative below.
 
@@ -372,7 +409,7 @@ service:
   supported_entity_types: [...]   # Entity types this ERE handles
 
 clustering:
-  similarity_threshold: 0.75      # Min similarity to join existing cluster
+  similarity_threshold: 0.80      # Min similarity to join existing cluster
   confidence_threshold: 0.5       # Min confidence to include in candidates
   max_candidates: 5               # Max candidates per response
   similarity_algorithm: "cosine"  # cosine | jaccard | levenshtein
@@ -380,19 +417,35 @@ clustering:
 messaging:
   backend: "redis"                # in_memory | redis
   redis:
-    host: "localhost"             # Redis host (use "redis" in Docker)
+    host: "localhost"             # Redis host (use "ersys-redis" in Docker)
     port: 6379
-    request_channel: "ere:requests"
-    response_channel: "ere:responses"
+    request_channel: "ere_requests"
+    response_channel: "ere_responses"
 
 storage:
   backend: "in_memory"            # in_memory | mongodb | postgres
   mongodb:
-    uri: "mongodb://localhost:27017"
+    uri: "mongodb://ere:ere_dev_password@mongodb:27017/ere_prototype?authSource=admin&directConnection=true"
     database: "ere_prototype"
   postgres:
     host: "localhost"
     vector_dimension: 384         # Must match embedding model output
+
+embedding:
+  enabled: true                   # Enable HuggingFace embeddings
+  model_name: "sentence-transformers/all-MiniLM-L6-v2"
+
+property_extraction:              # Per-entity-type property extraction
+  "ORGANIZATION":
+    - name: "legal_name"
+      xpath: "org:Organization/epo:hasLegalName"
+      weight: 5.0                 # Highest weight — most discriminative
+      filter: ["trim", "uppercase", "strip_company_suffixes", "strip_dots"]
+    - name: "legal_identifier"
+      xpath: "org:Organization/epo:hasLegalIdentifier"
+      weight: 1.0                 # Low weight — structured IDs mislead embeddings
+      filter: ["uppercase", "alphanumeric"]
+    # ... additional properties (email, telephone, address, etc.)
 
 logging:
   level: "INFO"                   # DEBUG | INFO | WARNING | ERROR
@@ -521,6 +574,7 @@ This template implements the following contract guarantees:
 - **Positional selection** — Best candidate is always `candidates[0]`
 - **Deterministic IDs** — Singleton cluster IDs derived from SHA-256 of entity triad
 - **Advisory constraints** — `proposed_cluster_ids` and `excluded_cluster_ids` are hints, not mandates
+- **Re-resolution** — Re-submitted entities are removed from old clusters before re-resolving
 - **Idempotency** — Same request → same response (stable ordering)
 - **Error model** — RFC-9457 structured errors via `EREErrorResponse`
 
@@ -560,12 +614,13 @@ This template implements the following contract guarantees:
 
 To build a production ERE from this template:
 
-1. **Implement a real similarity algorithm** — Replace the placeholder cosine/jaccard/levenshtein in `engine.py` with domain-specific embeddings (e.g., sentence-transformers) or ML-based matching models. If using PostgreSQL, leverage the `find_similar_clusters()` method for pgvector-based ANN search.
-2. **Choose and configure a persistent storage backend** — Switch from `in_memory` to `mongodb` or `postgres` in the config. Both backends are fully implemented and ready to use. For vector-based similarity, PostgreSQL + pgvector is recommended.
-3. **Configure Redis messaging** — Switch `messaging.backend` to `"redis"` and provide connection details to integrate with the ERS message broker.
-4. **Add entity type handlers** — Extend the engine to handle different entity types with specialized parsing, feature extraction, or matching logic.
-5. **Tune thresholds** — Adjust `similarity_threshold` and `confidence_threshold` based on your data and domain requirements.
-6. **Customize Docker** — Adjust resource limits, add health checks, or integrate with your orchestration platform (Kubernetes, ECS, etc.).
+1. **Tune property extraction weights** — Adjust weights in the `property_extraction` config section based on your domain. Properties like `legal_name` should have high weight (most discriminative), while structured identifiers should have low weight (mislead embedding models).
+2. **Tune similarity thresholds** — Adjust `similarity_threshold` (currently 0.80) based on evaluation results. Higher values reduce false positives but increase singletons that need manual curation.
+3. **Choose a storage backend** — MongoDB with mongot for vector search at scale (100K+ entities), or PostgreSQL + pgvector as an alternative. Both are fully implemented.
+4. **Add entity type handlers** — Extend the property extraction configuration to handle different entity types (e.g., PERSON, PROCEDURE) with specialized XPath selectors and filter chains.
+5. **Consider a better embedding model** — The default `all-MiniLM-L6-v2` (384 dimensions) is lightweight but limited for very short texts and abbreviations. Larger models like `all-mpnet-base-v2` (768d) may improve quality at the cost of speed.
+6. **Add exact-match signals** — For fields like `legal_identifier`, consider adding an exact-match booster alongside the embedding similarity to better detect true duplicates.
+7. **Customize Docker** — Adjust resource limits, add health checks, or integrate with your orchestration platform (Kubernetes, ECS, etc.).
 
 ## License
 
