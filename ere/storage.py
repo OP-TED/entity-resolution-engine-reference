@@ -114,6 +114,8 @@ class Cluster:
     representative_request_id: Optional[str] = None
     # Representative embedding vector (stored on cluster for fast $vectorSearch)
     embedding: Optional[list[float]] = None
+    # Blocking keys for Q4 pre-filter (computed from representative properties)
+    blocking_keys: list[str] = field(default_factory=list)
 
 
 # ─── Storage Interface ───────────────────────────────────────────────────────
@@ -268,6 +270,7 @@ class StorageBackend(ABC):
     def update_cluster_representative(
         self, cluster_id: str, source_id: str, request_id: str,
         content: str, embedding: list[float] | None = None,
+        blocking_keys: list[str] | None = None,
     ) -> None:
         """Update the cluster's representative entity and embedding.
         
@@ -279,8 +282,26 @@ class StorageBackend(ABC):
             request_id: New representative's request_id.
             content: New representative's TTL content.
             embedding: New representative's embedding vector.
+            blocking_keys: Updated blocking keys for the new representative (Q4).
         """
         ...
+
+    def find_clusters_by_blocking_keys(
+        self, keys: list[str], entity_type: str
+    ) -> list[Cluster]:
+        """Find clusters that share at least one blocking key with the given keys.
+
+        Default implementation falls back to get_all_clusters (for backends that
+        don't support blocking key queries natively).
+
+        Args:
+            keys: Blocking keys computed from the incoming entity.
+            entity_type: Filter clusters by entity type.
+
+        Returns:
+            List of clusters sharing at least one blocking key.
+        """
+        return self.get_all_clusters(entity_type=entity_type)
 
     @abstractmethod
     def clear_all(self) -> None:
@@ -388,6 +409,7 @@ class InMemoryStorage(StorageBackend):
     def update_cluster_representative(
         self, cluster_id: str, source_id: str, request_id: str,
         content: str, embedding: list[float] | None = None,
+        blocking_keys: list[str] | None = None,
     ) -> None:
         from ere.similarity_utils import cosine_similarity
         with self._lock:
@@ -398,6 +420,8 @@ class InMemoryStorage(StorageBackend):
             cluster.representative_request_id = request_id
             cluster.representative_content = content
             cluster.embedding = embedding
+            if blocking_keys is not None:
+                cluster.blocking_keys = blocking_keys
             # Re-score existing members against new representative
             if embedding:
                 for member in cluster.members:
@@ -408,6 +432,17 @@ class InMemoryStorage(StorageBackend):
                         member.similarity_score = cosine_similarity(entity.embedding, embedding)
                         member.confidence_score = member.similarity_score
         logger.info("storage-update_cluster_representative cluster=%.20s rep=%s/%s", cluster_id, source_id, request_id)
+
+    def find_clusters_by_blocking_keys(
+        self, keys: list[str], entity_type: str
+    ) -> list[Cluster]:
+        """Find clusters sharing at least one blocking key (in-memory scan)."""
+        key_set = set(keys)
+        with self._lock:
+            return [
+                c for c in self._clusters.values()
+                if c.entity_type == entity_type and key_set.intersection(c.blocking_keys)
+            ]
 
 
 # ─── Factory ─────────────────────────────────────────────────────────────────

@@ -55,6 +55,7 @@ from ere.config import ClusteringConfig
 from ere.models import ClusterReference, EntityMention, EntityMentionIdentifier
 from ere.similarity_utils import cosine_similarity
 from ere.storage import Cluster, ClusterMember, StorageBackend, StoredEntity
+from ere.blocking import compute_blocking_keys
 
 if TYPE_CHECKING:
     from ere.embedder import HuggingFaceEmbedder
@@ -366,6 +367,10 @@ class ResolutionEngine:
         # fall back to the Python-side loop for InMemory/Postgres backends.
         scored_clusters: list[tuple[Cluster, float]] = []
 
+        # Q4: Compute blocking keys for the incoming entity
+        entity_blocking_keys = compute_blocking_keys(parsed_representation)
+        blocking_enabled = self._config.blocking_enabled
+
         if embedding:
             # Try storage-level vector search first (O(log n) with ANN index)
             vector_results = self._storage.find_similar_clusters(
@@ -396,13 +401,33 @@ class ResolutionEngine:
                 )
             else:
                 # Fallback: Python-side loop (InMemory backend or empty vector search)
-                existing_clusters = self._storage.get_all_clusters(entity_type=entity_type)
+                # Q4: Apply blocking pre-filter if enabled and keys available
+                if blocking_enabled and entity_blocking_keys:
+                    existing_clusters = self._storage.find_clusters_by_blocking_keys(
+                        entity_blocking_keys, entity_type
+                    )
+                    logger.info(
+                        "engine-resolve BLOCKING_FILTER keys=%s clusters_after_filter=%d",
+                        entity_blocking_keys, len(existing_clusters),
+                    )
+                else:
+                    existing_clusters = self._storage.get_all_clusters(entity_type=entity_type)
                 scored_clusters = self._compute_similarity_loop(
                     existing_clusters, excluded, embedding, content
                 )
         else:
             # No embedding available — use text-based similarity
-            existing_clusters = self._storage.get_all_clusters(entity_type=entity_type)
+            # Q4: Apply blocking pre-filter if enabled and keys available
+            if blocking_enabled and entity_blocking_keys:
+                existing_clusters = self._storage.find_clusters_by_blocking_keys(
+                    entity_blocking_keys, entity_type
+                )
+                logger.info(
+                    "engine-resolve BLOCKING_FILTER keys=%s clusters_after_filter=%d",
+                    entity_blocking_keys, len(existing_clusters),
+                )
+            else:
+                existing_clusters = self._storage.get_all_clusters(entity_type=entity_type)
             scored_clusters = self._compute_similarity_loop(
                 existing_clusters, excluded, embedding, content
             )
@@ -531,6 +556,7 @@ class ResolutionEngine:
                     representative_source_id=entity_mention.identifier.source_id,
                     representative_request_id=entity_mention.identifier.request_id,
                     embedding=embedding,
+                    blocking_keys=compute_blocking_keys(parsed_representation),
                 )
                 try:
                     self._storage.create_cluster(new_cluster)
@@ -762,4 +788,5 @@ class ResolutionEngine:
                 request_id=new_entity.request_id,
                 content=new_entity.content,
                 embedding=new_entity.embedding,
+                blocking_keys=compute_blocking_keys(new_entity.parsed_representation),
             )

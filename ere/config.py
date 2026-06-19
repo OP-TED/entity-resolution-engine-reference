@@ -159,6 +159,11 @@ class ClusteringConfig(BaseModel):
         description="Min similarity to consider updating the representative (Q7). "
         "New entity must also have more extracted properties than current representative."
     )
+    blocking_enabled: bool = Field(
+        default=False,
+        description="Enable blocking key pre-filter to reduce comparison space (Q4). "
+        "When enabled, only clusters sharing a blocking key with the incoming entity are compared."
+    )
 
 
 class StorageMongoConfig(BaseModel):
