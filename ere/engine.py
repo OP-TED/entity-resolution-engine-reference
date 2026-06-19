@@ -49,6 +49,8 @@ import logging
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 from ere.config import ClusteringConfig
 from ere.models import ClusterReference, EntityMention, EntityMentionIdentifier
 from ere.storage import Cluster, ClusterMember, StorageBackend, StoredEntity
@@ -587,7 +589,7 @@ class ResolutionEngine:
 
     @staticmethod
     def _vector_cosine(a: list[float], b: list[float]) -> float:
-        """Compute cosine similarity between two embedding vectors.
+        """Compute cosine similarity between two embedding vectors using numpy.
 
         Args:
             a: First embedding vector.
@@ -596,11 +598,11 @@ class ResolutionEngine:
         Returns:
             Cosine similarity in [0.0, 1.0] (clamped).
         """
-        dot = sum(x * y for x, y in zip(a, b))
-        norm_a = sum(x * x for x in a) ** 0.5
-        norm_b = sum(x * x for x in b) ** 0.5
+        va = np.asarray(a, dtype=np.float64)
+        vb = np.asarray(b, dtype=np.float64)
+        norm_a = np.linalg.norm(va)
+        norm_b = np.linalg.norm(vb)
         if norm_a == 0.0 or norm_b == 0.0:
             return 0.0
-        score = dot / (norm_a * norm_b)
-        # Clamp to [0, 1] — negative cosine means very dissimilar
+        score = float(np.dot(va, vb) / (norm_a * norm_b))
         return max(0.0, min(1.0, score))

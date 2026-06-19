@@ -136,3 +136,7 @@ limits:
   max_content_size: 1048576  # 1 MB
   # Processing timeout in seconds (per request).
   processing_timeout: 25
+  # Number of concurrent worker threads for request processing.
+  # Set to 1 for sequential (default), higher for parallel throughput.
+  # Recommended: 2-4 for CPU-bound embedding, up to 8 if I/O-bound.
+  workers: 4

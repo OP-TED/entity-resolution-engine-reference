@@ -208,19 +208,39 @@ def main() -> None:
     signal.signal(signal.SIGINT, _signal_handler)
     signal.signal(signal.SIGTERM, _signal_handler)
 
-    # Consumer loop
-    logger.info("Entering consumer loop — waiting for requests...")
+    # Consumer loop — single-threaded or multi-threaded based on config
+    workers = config.limits.workers
+    logger.info("Entering consumer loop — %d worker(s), waiting for requests...", workers)
 
-    try:
-        while _running:
-            request = broker.consume_request()
-            if request is not None:
-                service.process_request(request)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        broker.close()
-        logger.info("ERE service stopped.")
+    if workers <= 1:
+        # Sequential processing (original behavior)
+        try:
+            while _running:
+                request = broker.consume_request()
+                if request is not None:
+                    service.process_request(request)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            broker.close()
+            logger.info("ERE service stopped.")
+    else:
+        # Concurrent processing with thread pool
+        from concurrent.futures import ThreadPoolExecutor
+
+        pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ere-worker")
+        try:
+            while _running:
+                request = broker.consume_request()
+                if request is not None:
+                    pool.submit(service.process_request, request)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            logger.info("Shutting down worker pool (waiting for in-flight requests)...")
+            pool.shutdown(wait=True, cancel_futures=False)
+            broker.close()
+            logger.info("ERE service stopped.")
 
 
 if __name__ == "__main__":

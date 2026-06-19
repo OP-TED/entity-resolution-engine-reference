@@ -290,9 +290,9 @@ class LoggingConfig(BaseModel):
 class LimitsConfig(BaseModel):
     """Operational limits to protect the service from abuse or overload.
 
-    Defines hard limits on request content size and processing time. Requests
-    exceeding these limits are rejected with appropriate error responses
-    (ContentTooLargeError or processing timeout).
+    Defines hard limits on request content size, processing time, and
+    concurrency. Requests exceeding these limits are rejected with
+    appropriate error responses (ContentTooLargeError or processing timeout).
 
     Design Rationale:
         Explicit limits prevent unbounded resource consumption from malformed
@@ -302,6 +302,13 @@ class LimitsConfig(BaseModel):
 
     max_content_size: int = Field(default=1048576, description="Max content size in bytes")
     processing_timeout: int = Field(default=25, description="Processing timeout in seconds")
+    workers: int = Field(
+        default=1,
+        ge=1,
+        le=32,
+        description="Number of concurrent worker threads for request processing. "
+        "Set to 1 for sequential processing, or higher for parallel throughput.",
+    )
 
 
 class PropertyDefinition(BaseModel):

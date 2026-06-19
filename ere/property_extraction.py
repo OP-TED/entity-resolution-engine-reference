@@ -80,6 +80,15 @@ def combine_weighted_embeddings(
             f"Length mismatch: {len(embeddings)} embeddings vs {len(weights)} weights"
         )
 
+    # Validate all embeddings have the same dimension
+    expected_dim = len(embeddings[0])
+    for i, emb in enumerate(embeddings):
+        if len(emb) != expected_dim:
+            raise ValueError(
+                f"Dimension mismatch at index {i}: expected {expected_dim}, got {len(emb)}. "
+                f"This usually indicates a mix of model-generated and fallback embeddings."
+            )
+
     vectors = np.array(embeddings, dtype=np.float64)
     weight_array = np.array(weights, dtype=np.float64).reshape(-1, 1)
 
@@ -156,7 +165,8 @@ class PropertyExtractionPipeline:
         """Execute the full extraction pipeline on TTL content.
 
         Parses the TTL content, extracts each configured property, applies
-        preprocessing, embeds non-empty values, and combines using weights.
+        preprocessing, then batch-embeds all non-empty values in a single model
+        call and combines using weights.
 
         Args:
             ttl_content: Raw RDF/TTL (Turtle) string content.
@@ -174,10 +184,11 @@ class PropertyExtractionPipeline:
             logger.warning("pipeline-extract_and_embed PARSE_FAILED: %s", e)
             return None
 
-        # Step 2-5: Extract, preprocess, embed each property
-        embeddings: list[list[float]] = []
-        weights: list[float] = []
+        # Step 2-4: Extract and preprocess each property, collect texts to embed
         extracted_properties: dict[str, str] = {}
+        texts_to_embed: list[str] = []
+        embed_weights: list[float] = []
+        embed_prop_names: list[str] = []
 
         for prop_def in self._properties:
             try:
@@ -203,7 +214,6 @@ class PropertyExtractionPipeline:
             for filter_name in prop_def.filters:
                 before = preprocessed
                 preprocessed = PreprocessingFilter.apply(preprocessed, filter_name)
-                # Stop-filters (e.g., last_part_of_url) halt the chain when they transform
                 if PreprocessingFilter.did_transform(filter_name, before, preprocessed):
                     break
 
@@ -214,35 +224,44 @@ class PropertyExtractionPipeline:
             # Record the preprocessed value for parsed_representation
             extracted_properties[prop_def.name] = preprocessed
 
-            # Skip embedding for properties with weight 0.0 — they are extracted
-            # and stored for display/audit purposes but don't contribute to the
-            # composite vector used for similarity comparison.
+            # Skip embedding for properties with weight 0.0 — extract-only
             if prop_def.weight == 0.0:
-                logger.info("pipeline-extract_and_embed prop=%s weight=0.00 (extract-only, no embedding)", prop_def.name)
+                logger.info("pipeline-extract_and_embed prop=%s weight=0.00 (extract-only)", prop_def.name)
                 continue
 
-            try:
-                embedding = self._embedder.embed(preprocessed)
-            except Exception as e:
-                logger.error("pipeline-extract_and_embed EMBED_FAILED prop=%s: %s", prop_def.name, e)
-                continue
+            # Queue for batch embedding
+            texts_to_embed.append(preprocessed)
+            embed_weights.append(prop_def.weight)
+            embed_prop_names.append(prop_def.name)
 
-            if not embedding:
-                logger.debug("pipeline-extract_and_embed EMBEDDER_DISABLED prop=%s", prop_def.name)
-                continue
-
-            embeddings.append(embedding)
-            weights.append(prop_def.weight)
-            logger.info("pipeline-extract_and_embed prop=%s weight=%.2f dim=%d", prop_def.name, prop_def.weight, len(embedding))
-
-        # Step 6: Combine weighted embeddings
-        if not embeddings:
+        # Step 5: Batch-embed all properties in a single model call
+        if not texts_to_embed:
             logger.info("pipeline-extract_and_embed NO_PROPERTIES → fallback")
             return None
 
-        composite = combine_weighted_embeddings(embeddings, weights)
+        try:
+            embeddings = self._embedder.embed_many(texts_to_embed)
+        except Exception as e:
+            logger.error("pipeline-extract_and_embed BATCH_EMBED_FAILED: %s", e)
+            return None
+
+        # Filter out any empty embeddings (shouldn't happen but defensive)
+        valid_embeddings: list[list[float]] = []
+        valid_weights: list[float] = []
+        for i, emb in enumerate(embeddings):
+            if emb:
+                valid_embeddings.append(emb)
+                valid_weights.append(embed_weights[i])
+                logger.info("pipeline-extract_and_embed prop=%s weight=%.2f dim=%d", embed_prop_names[i], embed_weights[i], len(emb))
+
+        if not valid_embeddings:
+            logger.info("pipeline-extract_and_embed NO_VALID_EMBEDDINGS → fallback")
+            return None
+
+        # Step 6: Combine weighted embeddings
+        composite = combine_weighted_embeddings(valid_embeddings, valid_weights)
         parsed_repr = json.dumps(extracted_properties, ensure_ascii=False)
-        logger.info("pipeline-extract_and_embed COMBINED properties=%d dim=%d", len(embeddings), len(composite))
+        logger.info("pipeline-extract_and_embed COMBINED properties=%d dim=%d", len(valid_embeddings), len(composite))
 
         return ExtractionResult(
             embedding=composite,
