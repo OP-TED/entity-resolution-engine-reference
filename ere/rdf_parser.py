@@ -39,7 +39,9 @@ Usage:
 
 from rdflib import Graph, Literal, Namespace, URIRef
 from rdflib.namespace import RDF, RDFS, OWL, XSD, FOAF, SKOS, DC, DCTERMS
+import hashlib
 import logging
+import threading
 
 logger = logging.getLogger(__name__)
 
@@ -80,8 +82,15 @@ class RDFParser:
     XPath-like selectors.
     """
 
+    _GRAPH_CACHE_SIZE = 256  # Keep last 256 parsed graphs in memory
+
+    def __init__(self):
+        self._graph_cache: dict[str, Graph] = {}
+        self._cache_order: list[str] = []
+        self._cache_lock = threading.Lock()
+
     def parse(self, ttl_content: str) -> Graph:
-        """Parse a Turtle (TTL) string into an rdflib Graph.
+        """Parse a Turtle (TTL) string into an rdflib Graph (with caching).
 
         Args:
             ttl_content: A string containing valid RDF in Turtle format.
@@ -99,6 +108,14 @@ class RDFParser:
         if not ttl_content.strip():
             raise RDFParseError("Empty TTL content cannot be parsed")
 
+        # Check cache
+        content_hash = hashlib.sha256(ttl_content.encode("utf-8")).hexdigest()
+
+        with self._cache_lock:
+            if content_hash in self._graph_cache:
+                return self._graph_cache[content_hash]
+
+        # Parse
         graph = Graph()
         try:
             graph.parse(data=ttl_content, format="turtle")
@@ -106,6 +123,15 @@ class RDFParser:
             raise RDFParseError(
                 f"Failed to parse TTL content: {e}"
             ) from e
+
+        # Store in cache
+        with self._cache_lock:
+            if content_hash not in self._graph_cache:
+                if len(self._graph_cache) >= self._GRAPH_CACHE_SIZE:
+                    evict_key = self._cache_order.pop(0)
+                    self._graph_cache.pop(evict_key, None)
+                self._graph_cache[content_hash] = graph
+                self._cache_order.append(content_hash)
 
         logger.info("rdf_parser-parse triples=%d", len(graph))
         return graph
