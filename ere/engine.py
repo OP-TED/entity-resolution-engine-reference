@@ -505,7 +505,59 @@ class ResolutionEngine:
                     )
                 )
         else:
-            # No sufficient match — create a new singleton cluster
+            # No sufficient match — create a new singleton cluster.
+            # But first: final dedup check to prevent race conditions where
+            # concurrent workers create identical singletons. Do a direct
+            # brute-force scan (bypasses vector search which may have stale index).
+            if embedding:
+                all_clusters = self._storage.get_all_clusters(entity_type=entity_type)
+                if all_clusters:
+                    dedup_results = self._compute_similarity_loop(
+                        all_clusters, excluded, embedding, content
+                    )
+                    dedup_results.sort(key=lambda x: x[1], reverse=True)
+                    if dedup_results and dedup_results[0][1] >= self._config.similarity_threshold:
+                        # Found a match on retry — assign to existing cluster instead
+                        best_cluster, best_score = dedup_results[0]
+                        logger.info(
+                            "engine-resolve DEDUP_CATCH cluster=%.20s score=%.4f (avoided duplicate singleton)",
+                            best_cluster.cluster_id, best_score,
+                        )
+                        stored_entity = StoredEntity(
+                            source_id=entity_mention.identifier.source_id,
+                            request_id=entity_mention.identifier.request_id,
+                            entity_type=entity_type,
+                            content=content,
+                            content_type=entity_mention.content_type,
+                            cluster_id=best_cluster.cluster_id,
+                            parsed_representation=parsed_representation,
+                            embedding=embedding,
+                        )
+                        self._storage.store_entity(stored_entity)
+                        self._storage.add_entity_to_cluster(
+                            best_cluster.cluster_id, stored_entity,
+                            similarity_score=best_score, confidence_score=best_score,
+                        )
+                        candidates.append(
+                            ClusterReference(
+                                cluster_id=best_cluster.cluster_id,
+                                confidence_score=best_score,
+                                similarity_score=best_score,
+                            )
+                        )
+
+                        logger.info(
+                            "Resolved entity %s/%s — %d candidate(s), primary: %s",
+                            entity_mention.identifier.source_id,
+                            entity_mention.identifier.request_id,
+                            len(candidates),
+                            candidates[0].cluster_id if candidates else "none",
+                        )
+                        return ResolutionResult(
+                            entity_mention_id=entity_mention.identifier,
+                            candidates=candidates,
+                        )
+
             new_cluster_id = self._compute_canonical_id(entity_mention.identifier)
             logger.info("engine-resolve NEW_SINGLETON id=%.20s", new_cluster_id)
 
