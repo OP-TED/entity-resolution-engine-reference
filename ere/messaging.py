@@ -179,11 +179,16 @@ class RedisBroker(MessageBroker):
 
     Uses Redis lists as FIFO queues for request/response channels.
     Requires the `redis` package and a running Redis instance.
+
+    Thread Safety:
+        Uses a ConnectionPool so multiple worker threads can publish
+        responses concurrently without blocking each other. The consumer
+        (BLPOP) uses a dedicated connection from the pool.
     """
 
     def __init__(self, config: MessagingConfig) -> None:
         """
-        Initialize Redis connection.
+        Initialize Redis connection pool.
 
         Args:
             config: Messaging configuration with Redis connection details.
@@ -191,19 +196,27 @@ class RedisBroker(MessageBroker):
         import redis as redis_lib
 
         self._config = config
-        self._redis = redis_lib.Redis(
+        # Connection pool allows concurrent access from multiple worker threads.
+        # max_connections is sized for workers + 1 consumer + headroom.
+        self._pool = redis_lib.ConnectionPool(
             host=config.redis.host,
             port=config.redis.port,
             db=config.redis.db,
             password=config.redis.password or None,
             decode_responses=True,
+            max_connections=20,
         )
+        self._redis = redis_lib.Redis(connection_pool=self._pool)
         self._request_channel = config.redis.request_channel
         self._response_channel = config.redis.response_channel
         self._poll_timeout = config.poll_timeout
 
     def publish_response(self, message: EREMessage) -> None:
-        """Publish response to the Redis response channel (list push)."""
+        """Publish response to the Redis response channel (list push).
+
+        Thread-safe: each call gets a connection from the pool, executes
+        RPUSH, and returns the connection immediately.
+        """
         data = json.dumps(message.model_dump(mode="json"))
         self._redis.rpush(self._response_channel, data)
         logger.info("messaging-publish_response channel=%s type=%s", self._response_channel, message.type)
@@ -229,8 +242,9 @@ class RedisBroker(MessageBroker):
             return None
 
     def close(self) -> None:
-        """Close the Redis connection."""
+        """Close the Redis connection pool and release all connections."""
         self._redis.close()
+        self._pool.disconnect()
 
 
 # ─── Factory ─────────────────────────────────────────────────────────────────

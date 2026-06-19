@@ -481,6 +481,9 @@ class ResolutionEngine:
                     new_cluster_id, stored_entity,
                     similarity_score=1.0, confidence_score=1.0,
                 )
+                # Ensure the cluster has an embedding for $vectorSearch
+                if embedding and not existing.embedding:
+                    self._storage.store_cluster_embedding(new_cluster_id, embedding)
             else:
                 # The founding entity is the representative (score 1.0 against itself)
                 founder_member = ClusterMember(
