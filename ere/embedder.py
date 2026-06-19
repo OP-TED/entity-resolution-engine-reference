@@ -47,6 +47,7 @@ import importlib
 import json
 import logging
 import os
+import threading
 from pathlib import Path
 from typing import Iterable
 
@@ -123,10 +124,12 @@ class HuggingFaceEmbedder:
         """
         self.config = config or EmbeddingConfig()
         self._model = None
+        self._model_lock = threading.Lock()
         # Two-tier cache: in-memory dict (bounded) sits in front of filesystem.
         # Keys are the same SHA-256 content-addressed hashes used for file cache.
         self._memory_cache: dict[str, list[float]] = {}
         self._cache_access_order: list[str] = []
+        self._cache_lock = threading.Lock()
 
     @staticmethod
     def _cache_key(text: str, model_name: str, normalize_embeddings: bool) -> str:
@@ -168,28 +171,35 @@ class HuggingFaceEmbedder:
         return model_dir / f"{self._cache_key(text, self.config.model_name, self.config.normalize_embeddings)}.json"
 
     def _load_model(self):
-        """Lazily load the sentence-transformer model on first use.
+        """Lazily load the sentence-transformer model on first use (thread-safe).
+
+        Uses double-check locking to ensure only one thread loads the model
+        while others wait. Once loaded, subsequent calls return immediately.
 
         Returns:
             The loaded SentenceTransformer model, or None if the library
             is not available or model loading fails.
-
-        Note:
-            Model loading is expensive (~1-3 seconds depending on the model).
-            Once loaded, the model is cached as ``self._model`` for reuse.
         """
         if self._model is not None:
             return self._model
 
-        try:
-            # Dynamic import allows the library to be an optional dependency
-            sentence_transformers = importlib.import_module("sentence_transformers")
-            model = sentence_transformers.SentenceTransformer(self.config.model_name, device=self.config.device)
-        except Exception:
-            model = None
+        with self._model_lock:
+            # Double-check: another thread may have loaded while we waited
+            if self._model is not None:
+                return self._model
 
-        self._model = model
-        return model
+            try:
+                sentence_transformers = importlib.import_module("sentence_transformers")
+                model = sentence_transformers.SentenceTransformer(
+                    self.config.model_name, device=self.config.device
+                )
+                logger.info("embedder-load_model loaded %s", self.config.model_name)
+            except Exception as e:
+                logger.warning("embedder-load_model FAILED: %s", e)
+                model = None
+
+            self._model = model
+            return model
 
     def _fallback_embedding(self, text: str) -> list[float]:
         """Generate a deterministic pseudo-embedding when the real model is unavailable.
@@ -270,14 +280,14 @@ class HuggingFaceEmbedder:
 
     def _memory_cache_put(self, key: str, value: list[float]) -> None:
         """Add an entry to the in-memory LRU cache, evicting oldest if full."""
-        if key in self._memory_cache:
-            return
-        if len(self._memory_cache) >= self._MEMORY_CACHE_SIZE:
-            # Evict the oldest entry
-            evict_key = self._cache_access_order.pop(0)
-            self._memory_cache.pop(evict_key, None)
-        self._memory_cache[key] = value
-        self._cache_access_order.append(key)
+        with self._cache_lock:
+            if key in self._memory_cache:
+                return
+            if len(self._memory_cache) >= self._MEMORY_CACHE_SIZE:
+                evict_key = self._cache_access_order.pop(0)
+                self._memory_cache.pop(evict_key, None)
+            self._memory_cache[key] = value
+            self._cache_access_order.append(key)
 
     def embed_many(self, texts: Iterable[str]) -> list[list[float]]:
         """Return embedding vectors for multiple texts using true batch encoding.

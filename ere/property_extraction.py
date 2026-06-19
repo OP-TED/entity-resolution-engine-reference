@@ -80,6 +80,15 @@ def combine_weighted_embeddings(
             f"Length mismatch: {len(embeddings)} embeddings vs {len(weights)} weights"
         )
 
+    # Validate all embeddings have the same dimension
+    expected_dim = len(embeddings[0])
+    for i, emb in enumerate(embeddings):
+        if len(emb) != expected_dim:
+            raise ValueError(
+                f"Dimension mismatch at index {i}: expected {expected_dim}, got {len(emb)}. "
+                f"This usually indicates a mix of model-generated and fallback embeddings."
+            )
+
     vectors = np.array(embeddings, dtype=np.float64)
     weight_array = np.array(weights, dtype=np.float64).reshape(-1, 1)
 
