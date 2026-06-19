@@ -32,9 +32,8 @@ Usage:
 import logging
 from typing import Optional
 
-import numpy as np
-
 from ere.config import StorageMongoConfig
+from ere.similarity_utils import cosine_similarity
 from ere.storage import Cluster, ClusterMember, StorageBackend, StoredEntity
 
 logger = logging.getLogger(__name__)
@@ -295,6 +294,11 @@ class MongoDBStorage(StorageBackend):
 
         Uses $push to append a ClusterMember reference to the members array.
         """
+        # Store entity first (idempotent upsert) — even if $push fails,
+        # the entity has the correct cluster_id for consistency.
+        entity.cluster_id = cluster_id
+        self.store_entity(entity)
+
         member = ClusterMember(
             source_id=entity.source_id,
             request_id=entity.request_id,
@@ -310,11 +314,7 @@ class MongoDBStorage(StorageBackend):
         )
 
         if result.matched_count == 0:
-            raise ValueError(f"Cluster not found: {cluster_id}")
-
-        # Also update the entity's cluster_id in the entities collection
-        entity.cluster_id = cluster_id
-        self.store_entity(entity)
+            logger.warning("add_entity_to_cluster: cluster %s not found, entity stored but not linked", cluster_id)
 
     def remove_entity_from_cluster(
         self, cluster_id: str, source_id: str, request_id: str, entity_type: str
@@ -432,20 +432,9 @@ class MongoDBStorage(StorageBackend):
             cluster_vec = doc.get("embedding")
             if not cluster_vec:
                 continue
-            scored.append((doc["cluster_id"], self._cosine_similarity(embedding, cluster_vec)))
+            scored.append((doc["cluster_id"], cosine_similarity(embedding, cluster_vec)))
         scored.sort(key=lambda x: x[1], reverse=True)
         return scored[:limit]
-
-    @staticmethod
-    def _cosine_similarity(a: list[float], b: list[float]) -> float:
-        """Compute cosine similarity using numpy (50-100x faster than pure Python)."""
-        va = np.asarray(a, dtype=np.float64)
-        vb = np.asarray(b, dtype=np.float64)
-        norm_a = np.linalg.norm(va)
-        norm_b = np.linalg.norm(vb)
-        if norm_a == 0.0 or norm_b == 0.0:
-            return 0.0
-        return float(np.dot(va, vb) / (norm_a * norm_b))
 
     def clear_all(self) -> None:
         """
@@ -458,20 +447,6 @@ class MongoDBStorage(StorageBackend):
         logger.info("MongoDB storage cleared (all entities and clusters removed)")
 
     # ─── Private Helpers ─────────────────────────────────────────────────────
-
-    @staticmethod
-    def _entity_to_doc(entity: StoredEntity) -> dict:
-        """Convert a StoredEntity to a MongoDB-compatible document."""
-        return {
-            "source_id": entity.source_id,
-            "request_id": entity.request_id,
-            "entity_type": entity.entity_type,
-            "content": entity.content,
-            "content_type": entity.content_type,
-            "cluster_id": entity.cluster_id,
-            "parsed_representation": entity.parsed_representation,
-            "embedding": entity.embedding,
-        }
 
     @staticmethod
     def _member_to_doc(member: "ClusterMember") -> dict:

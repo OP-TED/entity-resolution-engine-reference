@@ -82,6 +82,7 @@ class EmbeddingConfig(BaseModel):
     )
     batch_size: int = Field(default=32, ge=1, description="Batch size for encoding")
     device: str | None = Field(default=None, description="Device override: cpu/cuda")
+    max_file_cache_entries: int = Field(default=50000, ge=0, description="Max files in embedding cache directory. 0=unlimited.")
 
 
 class HuggingFaceEmbedder:
@@ -130,6 +131,7 @@ class HuggingFaceEmbedder:
         self._memory_cache: dict[str, list[float]] = {}
         self._cache_access_order: list[str] = []
         self._cache_lock = threading.Lock()
+        self._write_count = 0
 
     @staticmethod
     def _cache_key(text: str, model_name: str, normalize_embeddings: bool) -> str:
@@ -275,6 +277,9 @@ class HuggingFaceEmbedder:
 
         # Store in both caches
         cache_file.write_text(json.dumps(embedding), encoding="utf-8")
+        self._write_count += 1
+        if self._write_count % 100 == 0:
+            self._evict_old_cache_files()
         self._memory_cache_put(cache_key, embedding)
         return embedding
 
@@ -288,6 +293,20 @@ class HuggingFaceEmbedder:
                 self._memory_cache.pop(evict_key, None)
             self._memory_cache[key] = value
             self._cache_access_order.append(key)
+
+    def _evict_old_cache_files(self) -> None:
+        """Remove oldest cache files if directory exceeds max_file_cache_entries."""
+        if self.config.max_file_cache_entries == 0:
+            return
+        cache_root = Path(self.config.cache_dir)
+        if not cache_root.exists():
+            return
+        files = sorted(cache_root.rglob("*.json"), key=lambda f: f.stat().st_atime)
+        excess = len(files) - self.config.max_file_cache_entries
+        if excess > 0:
+            for f in files[:excess]:
+                f.unlink(missing_ok=True)
+            logger.info("embedder-cache_eviction removed=%d remaining=%d", excess, len(files) - excess)
 
     def embed_many(self, texts: Iterable[str]) -> list[list[float]]:
         """Return embedding vectors for multiple texts using true batch encoding.
@@ -352,6 +371,9 @@ class HuggingFaceEmbedder:
                     cache_key = self._cache_key(text, self.config.model_name, self.config.normalize_embeddings)
                     cache_file = self._cache_path(text)
                     cache_file.write_text(json.dumps(embedding), encoding="utf-8")
+                    self._write_count += 1
+                    if self._write_count % 100 == 0:
+                        self._evict_old_cache_files()
                     self._memory_cache_put(cache_key, embedding)
                     results[idx] = embedding
             else:
@@ -362,6 +384,9 @@ class HuggingFaceEmbedder:
                     cache_key = self._cache_key(text, self.config.model_name, self.config.normalize_embeddings)
                     cache_file = self._cache_path(text)
                     cache_file.write_text(json.dumps(embedding), encoding="utf-8")
+                    self._write_count += 1
+                    if self._write_count % 100 == 0:
+                        self._evict_old_cache_files()
                     self._memory_cache_put(cache_key, embedding)
                     results[idx] = embedding
 

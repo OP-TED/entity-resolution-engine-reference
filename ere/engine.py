@@ -49,10 +49,9 @@ import logging
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
-import numpy as np
-
 from ere.config import ClusteringConfig
 from ere.models import ClusterReference, EntityMention, EntityMentionIdentifier
+from ere.similarity_utils import cosine_similarity
 from ere.storage import Cluster, ClusterMember, StorageBackend, StoredEntity
 
 if TYPE_CHECKING:
@@ -503,7 +502,19 @@ class ResolutionEngine:
                     representative_request_id=entity_mention.identifier.request_id,
                     embedding=embedding,
                 )
-                self._storage.create_cluster(new_cluster)
+                try:
+                    self._storage.create_cluster(new_cluster)
+                except (ValueError, Exception) as e:
+                    # Race condition: another worker created this cluster between
+                    # our get_cluster check and create_cluster call. Reuse it.
+                    if "duplicate" in str(e).lower() or "11000" in str(e):
+                        logger.info("engine-resolve RACE_CONDITION cluster=%.20s already created by another worker", new_cluster_id)
+                        self._storage.add_entity_to_cluster(
+                            new_cluster_id, stored_entity,
+                            similarity_score=1.0, confidence_score=1.0,
+                        )
+                    else:
+                        raise
 
             candidates.append(
                 ClusterReference(
@@ -555,7 +566,7 @@ class ResolutionEngine:
 
             # Use cluster's stored embedding for vector comparison
             if embedding and cluster.embedding:
-                similarity = self._vector_cosine(embedding, cluster.embedding)
+                similarity = cosine_similarity(embedding, cluster.embedding)
             else:
                 # Fallback: text-based similarity on raw content
                 representative = cluster.representative_content or ""
@@ -589,23 +600,3 @@ class ResolutionEngine:
         """
         composite = f"{identifier.source_id}{identifier.request_id}{identifier.entity_type}"
         return hashlib.sha256(composite.encode()).hexdigest()
-
-    @staticmethod
-    def _vector_cosine(a: list[float], b: list[float]) -> float:
-        """Compute cosine similarity between two embedding vectors using numpy.
-
-        Args:
-            a: First embedding vector.
-            b: Second embedding vector (same dimension as a).
-
-        Returns:
-            Cosine similarity in [0.0, 1.0] (clamped).
-        """
-        va = np.asarray(a, dtype=np.float64)
-        vb = np.asarray(b, dtype=np.float64)
-        norm_a = np.linalg.norm(va)
-        norm_b = np.linalg.norm(vb)
-        if norm_a == 0.0 or norm_b == 0.0:
-            return 0.0
-        score = float(np.dot(va, vb) / (norm_a * norm_b))
-        return max(0.0, min(1.0, score))

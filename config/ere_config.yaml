@@ -205,10 +205,3 @@ property_extraction:
       xpath: "cccev:registeredAddress//locn:fullAddress"
       weight: 0.0
       filter: ["uppercase", "remove_special_characters", "strip_dots", "strip_spaces"]
-
-# ─── Operational Limits ─────────────────────────────────────────────────────
-limits:
-  # Maximum entity content size in bytes. Larger payloads are rejected.
-  max_content_size: 1048576  # 1 MB
-  # Processing timeout in seconds (per request).
-  processing_timeout: 25

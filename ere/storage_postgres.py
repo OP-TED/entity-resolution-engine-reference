@@ -333,7 +333,8 @@ class PostgresStorage(StorageBackend):
             member.cluster_id = cluster.cluster_id
             self.store_entity(member)
 
-    def add_entity_to_cluster(self, cluster_id: str, entity: StoredEntity) -> None:
+    def add_entity_to_cluster(self, cluster_id: str, entity: StoredEntity,
+                             similarity_score: float = 1.0, confidence_score: float = 1.0) -> None:
         """
         Add an entity mention to an existing cluster.
 

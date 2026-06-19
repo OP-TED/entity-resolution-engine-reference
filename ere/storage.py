@@ -50,6 +50,7 @@ The storage layer is responsible for:
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 import logging
+import threading
 from typing import Optional
 
 from ere.config import StorageConfig
@@ -282,6 +283,7 @@ class InMemoryStorage(StorageBackend):
     def __init__(self) -> None:
         self._entities: dict[str, StoredEntity] = {}
         self._clusters: dict[str, Cluster] = {}
+        self._lock = threading.Lock()
 
     def _entity_key(self, source_id: str, request_id: str, entity_type: str) -> str:
         """Build a composite key from the entity triad."""
@@ -289,7 +291,8 @@ class InMemoryStorage(StorageBackend):
 
     def store_entity(self, entity: StoredEntity) -> None:
         key = self._entity_key(entity.source_id, entity.request_id, entity.entity_type)
-        self._entities[key] = entity
+        with self._lock:
+            self._entities[key] = entity
         logger.info("storage-store_entity key=%s", key)
 
     def get_entity(self, source_id: str, request_id: str, entity_type: str) -> Optional[StoredEntity]:
@@ -304,44 +307,48 @@ class InMemoryStorage(StorageBackend):
         return cluster
 
     def get_all_clusters(self, entity_type: Optional[str] = None) -> list[Cluster]:
-        clusters = list(self._clusters.values())
+        with self._lock:
+            clusters = list(self._clusters.values())
         if entity_type:
             clusters = [c for c in clusters if c.entity_type == entity_type]
         logger.info("storage-get_all_clusters entity_type=%s count=%d", entity_type, len(clusters))
         return clusters
 
     def create_cluster(self, cluster: Cluster) -> None:
-        self._clusters[cluster.cluster_id] = cluster
+        with self._lock:
+            self._clusters[cluster.cluster_id] = cluster
         logger.info("storage-create_cluster id=%.20s type=%s", cluster.cluster_id, cluster.entity_type)
 
     def add_entity_to_cluster(self, cluster_id: str, entity: StoredEntity,
                              similarity_score: float = 1.0, confidence_score: float = 1.0) -> None:
-        cluster = self._clusters.get(cluster_id)
-        if cluster is None:
-            raise ValueError(f"Cluster not found: {cluster_id}")
-        member = ClusterMember(
-            source_id=entity.source_id,
-            request_id=entity.request_id,
-            entity_type=entity.entity_type,
-            similarity_score=similarity_score,
-            confidence_score=confidence_score,
-        )
-        cluster.members.append(member)
-        entity.cluster_id = cluster_id
+        with self._lock:
+            cluster = self._clusters.get(cluster_id)
+            if cluster is None:
+                raise ValueError(f"Cluster not found: {cluster_id}")
+            member = ClusterMember(
+                source_id=entity.source_id,
+                request_id=entity.request_id,
+                entity_type=entity.entity_type,
+                similarity_score=similarity_score,
+                confidence_score=confidence_score,
+            )
+            cluster.members.append(member)
+            entity.cluster_id = cluster_id
         logger.info("storage-add_entity_to_cluster cluster=%.20s members=%d sim=%.4f", cluster_id, len(cluster.members), similarity_score)
 
     def remove_entity_from_cluster(
         self, cluster_id: str, source_id: str, request_id: str, entity_type: str
     ) -> None:
-        cluster = self._clusters.get(cluster_id)
-        if cluster is None:
-            return
-        original_count = len(cluster.members)
-        cluster.members = [
-            m for m in cluster.members
-            if not (m.source_id == source_id and m.request_id == request_id and m.entity_type == entity_type)
-        ]
-        removed = original_count - len(cluster.members)
+        with self._lock:
+            cluster = self._clusters.get(cluster_id)
+            if cluster is None:
+                return
+            original_count = len(cluster.members)
+            cluster.members = [
+                m for m in cluster.members
+                if not (m.source_id == source_id and m.request_id == request_id and m.entity_type == entity_type)
+            ]
+            removed = original_count - len(cluster.members)
         if removed:
             logger.info(
                 "storage-remove_entity_from_cluster cluster=%.20s entity=%s/%s removed=%d remaining=%d",
@@ -352,9 +359,8 @@ class InMemoryStorage(StorageBackend):
         cluster = self._clusters.get(cluster_id)
         if cluster is None:
             raise ValueError(f"Cluster not found: {cluster_id}")
-        # Embeddings are stored on entities, not clusters. This is kept for
-        # interface compatibility but is effectively a no-op for the cluster document.
-        logger.info("storage-store_cluster_embedding cluster=%.20s (no-op, stored on entity)", cluster_id)
+        cluster.embedding = embedding
+        logger.info("storage-store_cluster_embedding cluster=%.20s dim=%d", cluster_id, len(embedding))
 
     def clear_all(self) -> None:
         self._entities.clear()
