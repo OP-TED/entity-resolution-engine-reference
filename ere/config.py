@@ -141,7 +141,7 @@ class ClusteringConfig(BaseModel):
     max_candidates: int = Field(
         default=5, ge=1, description="Maximum candidate clusters per response"
     )
-    similarity_algorithm: str = Field(
+    similarity_algorithm: Literal["cosine", "jaccard", "levenshtein"] = Field(
         default="cosine", description="Algorithm: cosine, jaccard, levenshtein"
     )
 
@@ -260,6 +260,7 @@ class EmbeddingConfig(BaseModel):
     normalize_embeddings: bool = Field(default=True, description="Normalize embedding vectors")
     batch_size: int = Field(default=32, ge=1, description="Batch size for encoding")
     device: str | None = Field(default=None, description="cpu/cuda override")
+    max_file_cache_entries: int = Field(default=50000, ge=0, description="Max files in embedding cache directory. 0=unlimited.")
 
 
 class LoggingConfig(BaseModel):

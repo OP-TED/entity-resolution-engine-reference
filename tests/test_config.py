@@ -73,7 +73,7 @@ class TestDockerConfig:
         config = load_config("config/ere_config_docker.yaml")
 
         assert config.messaging.backend == "redis"
-        assert config.messaging.redis.host == "redis"
+        assert config.messaging.redis.host == "ersys-redis"
         assert config.messaging.redis.port == 6379
 
     def test_redis_password_override_is_loaded_from_environment(self, monkeypatch):

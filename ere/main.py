@@ -204,9 +204,37 @@ def main() -> None:
     )
     service = EREService(config=config, engine=engine, broker=broker, storage=storage)
 
+    # Validate vector_dimension consistency
+    if embedder and config.storage.backend == "mongodb":
+        model_dim = len(embedder.embed("test"))
+        configured_dim = config.storage.mongodb.vector_dimension
+        if model_dim != configured_dim:
+            logger.error(
+                "DIMENSION MISMATCH: embedding model produces %d-dim vectors "
+                "but storage.mongodb.vector_dimension is configured as %d. "
+                "Fix the config to avoid vector search failures.",
+                model_dim, configured_dim,
+            )
+            raise SystemExit(1)
+    elif embedder and config.storage.backend == "postgres":
+        model_dim = len(embedder.embed("test"))
+        configured_dim = config.storage.postgres.vector_dimension
+        if model_dim != configured_dim:
+            logger.error(
+                "DIMENSION MISMATCH: embedding model produces %d-dim vectors "
+                "but storage.postgres.vector_dimension is configured as %d.",
+                model_dim, configured_dim,
+            )
+            raise SystemExit(1)
+
     # Register signal handlers for graceful shutdown
     signal.signal(signal.SIGINT, _signal_handler)
     signal.signal(signal.SIGTERM, _signal_handler)
+
+    # Start health check server
+    from ere.health import start_health_server, set_ready
+    health_server = start_health_server()
+    set_ready(True)
 
     # Consumer loop — single-threaded or multi-threaded based on config
     workers = config.limits.workers
@@ -216,12 +244,19 @@ def main() -> None:
         # Sequential processing (original behavior)
         try:
             while _running:
-                request = broker.consume_request()
+                try:
+                    request = broker.consume_request()
+                except Exception as e:
+                    logger.warning("Consumer error (will retry in 2s): %s", e)
+                    import time
+                    time.sleep(2)
+                    continue
                 if request is not None:
                     service.process_request(request)
         except KeyboardInterrupt:
             pass
         finally:
+            set_ready(False)
             broker.close()
             logger.info("ERE service stopped.")
     else:
@@ -231,12 +266,19 @@ def main() -> None:
         pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ere-worker")
         try:
             while _running:
-                request = broker.consume_request()
+                try:
+                    request = broker.consume_request()
+                except Exception as e:
+                    logger.warning("Consumer error (will retry in 2s): %s", e)
+                    import time
+                    time.sleep(2)
+                    continue
                 if request is not None:
                     pool.submit(service.process_request, request)
         except KeyboardInterrupt:
             pass
         finally:
+            set_ready(False)
             logger.info("Shutting down worker pool (waiting for in-flight requests)...")
             pool.shutdown(wait=True, cancel_futures=False)
             broker.close()

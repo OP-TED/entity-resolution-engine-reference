@@ -40,6 +40,7 @@ Responsibilities:
 """
 
 import logging
+import time
 import traceback
 from datetime import datetime, timezone
 
@@ -146,12 +147,21 @@ class EREService:
             self._validate_request(request)
             logger.info("service-process_request VALIDATED id=%s", request.ere_request_id)
 
+            start_time = time.monotonic()
+
             # Step 2: Run resolution
             result = self._engine.resolve(
                 entity_mention=request.entity_mention,
                 proposed_cluster_ids=request.proposed_cluster_ids,
                 excluded_cluster_ids=request.excluded_cluster_ids,
             )
+
+            elapsed = time.monotonic() - start_time
+            if elapsed > self._config.limits.processing_timeout:
+                logger.warning(
+                    "service-process_request SLOW id=%s elapsed=%.1fs timeout=%ds",
+                    request.ere_request_id, elapsed, self._config.limits.processing_timeout,
+                )
 
             # Step 3: Construct success response
             response = EntityMentionResolutionResponse(
