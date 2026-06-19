@@ -89,7 +89,7 @@ class HuggingFaceEmbedder:
     Responsibilities:
         - Load and manage a sentence-transformer model (lazy initialization)
         - Compute text embeddings with configurable normalization
-        - Cache embeddings to the local filesystem using content-addressed keys
+        - Cache embeddings in a two-tier cache: in-memory LRU + filesystem
         - Provide a deterministic fallback when the model library is unavailable
 
     Design Rationale:
@@ -110,6 +110,10 @@ class HuggingFaceEmbedder:
         384
     """
 
+    # In-memory LRU cache size (number of unique texts to keep in RAM).
+    # At 384 dims × 4 bytes × 4096 entries ≈ 6 MB — negligible memory cost.
+    _MEMORY_CACHE_SIZE = 4096
+
     def __init__(self, config: EmbeddingConfig | None = None):
         """Initialize the embedder with the given configuration.
 
@@ -119,6 +123,10 @@ class HuggingFaceEmbedder:
         """
         self.config = config or EmbeddingConfig()
         self._model = None
+        # Two-tier cache: in-memory dict (bounded) sits in front of filesystem.
+        # Keys are the same SHA-256 content-addressed hashes used for file cache.
+        self._memory_cache: dict[str, list[float]] = {}
+        self._cache_access_order: list[str] = []
 
     @staticmethod
     def _cache_key(text: str, model_name: str, normalize_embeddings: bool) -> str:
@@ -206,8 +214,9 @@ class HuggingFaceEmbedder:
     def embed(self, text: str) -> list[float]:
         """Return a single embedding vector for the given text.
 
-        Checks the local file cache first; on miss, generates the embedding
-        via the model (or fallback) and persists it to the cache.
+        Uses a two-tier cache: in-memory LRU (fast, bounded) and filesystem
+        (persistent across restarts). On miss, generates the embedding via
+        the model (or fallback) and stores in both caches.
 
         Args:
             text: The input text to embed.
@@ -224,11 +233,20 @@ class HuggingFaceEmbedder:
         if not self.config.enabled:
             return []
 
+        cache_key = self._cache_key(text, self.config.model_name, self.config.normalize_embeddings)
+
+        # Tier 1: In-memory LRU cache (no I/O, ~100ns lookup)
+        if cache_key in self._memory_cache:
+            return self._memory_cache[cache_key]
+
+        # Tier 2: Filesystem cache (JSON read, ~1ms)
         cache_file = self._cache_path(text)
         if cache_file.exists():
-            logger.info("embedder-embed CACHE_HIT text=%.40s...", text)
-            return json.loads(cache_file.read_text("utf-8"))
+            embedding = json.loads(cache_file.read_text("utf-8"))
+            self._memory_cache_put(cache_key, embedding)
+            return embedding
 
+        # Cache miss: generate embedding
         logger.info("embedder-embed CACHE_MISS text=%.40s...", text)
         model = self._load_model()
         if model is not None:
@@ -238,17 +256,28 @@ class HuggingFaceEmbedder:
                 batch_size=self.config.batch_size,
                 convert_to_numpy=True,
             )
-            # Handle both numpy arrays (real model) and plain lists (test fakes)
             raw = vector.tolist() if hasattr(vector, "tolist") else list(vector)
-            # Unwrap batch dimension: single-string encode on some backends returns [[...]]
             if raw and isinstance(raw[0], (list, tuple)):
                 raw = raw[0]
             embedding = [float(v) for v in raw]
         else:
             embedding = self._fallback_embedding(text)
 
+        # Store in both caches
         cache_file.write_text(json.dumps(embedding), encoding="utf-8")
+        self._memory_cache_put(cache_key, embedding)
         return embedding
+
+    def _memory_cache_put(self, key: str, value: list[float]) -> None:
+        """Add an entry to the in-memory LRU cache, evicting oldest if full."""
+        if key in self._memory_cache:
+            return
+        if len(self._memory_cache) >= self._MEMORY_CACHE_SIZE:
+            # Evict the oldest entry
+            evict_key = self._cache_access_order.pop(0)
+            self._memory_cache.pop(evict_key, None)
+        self._memory_cache[key] = value
+        self._cache_access_order.append(key)
 
     def embed_many(self, texts: Iterable[str]) -> list[list[float]]:
         """Return embedding vectors for multiple texts.

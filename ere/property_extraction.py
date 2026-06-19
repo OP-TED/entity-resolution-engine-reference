@@ -214,6 +214,13 @@ class PropertyExtractionPipeline:
             # Record the preprocessed value for parsed_representation
             extracted_properties[prop_def.name] = preprocessed
 
+            # Skip embedding for properties with weight 0.0 — they are extracted
+            # and stored for display/audit purposes but don't contribute to the
+            # composite vector used for similarity comparison.
+            if prop_def.weight == 0.0:
+                logger.info("pipeline-extract_and_embed prop=%s weight=0.00 (extract-only, no embedding)", prop_def.name)
+                continue
+
             try:
                 embedding = self._embedder.embed(preprocessed)
             except Exception as e:

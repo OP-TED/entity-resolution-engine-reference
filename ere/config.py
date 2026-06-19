@@ -337,9 +337,9 @@ class PropertyDefinition(BaseModel):
     )
     weight: float = Field(
         ...,
-        gt=0.0,
+        ge=0.0,
         le=10.0,
-        description="Weight for embedding combination (0 < weight <= 10)",
+        description="Weight for embedding combination (0 = extract-only, no embedding; 0 < weight <= 10)",
     )
     filters: list[Literal[
         "uppercase", "lowercase", "trim", "remove_special_characters",

@@ -111,6 +111,8 @@ class Cluster:
     # Source/request ID of the representative entity (for embedding lookup)
     representative_source_id: Optional[str] = None
     representative_request_id: Optional[str] = None
+    # Representative embedding vector (stored on cluster for fast $vectorSearch)
+    embedding: Optional[list[float]] = None
 
 
 # ─── Storage Interface ───────────────────────────────────────────────────────
@@ -230,6 +232,36 @@ class StorageBackend(ABC):
             ValueError: If the cluster does not exist.
         """
         ...
+
+    def find_similar_clusters(
+        self,
+        embedding: list[float],
+        entity_type: str,
+        limit: int = 10,
+        exclude_ids: list[str] | None = None,
+    ) -> list[tuple[str, float]]:
+        """
+        Find clusters most similar to the given embedding vector.
+
+        Returns clusters ranked by similarity score (best-first). Implementations
+        may use vector search indexes (e.g., $vectorSearch, pgvector HNSW) for
+        efficient ANN queries, or fall back to brute-force cosine scan.
+
+        This method has a default implementation that returns an empty list,
+        signaling to the engine that it should use the legacy Python-side loop.
+        Storage backends that support vector search override this method.
+
+        Args:
+            embedding: Query vector.
+            entity_type: Filter clusters by entity type.
+            limit: Maximum number of results.
+            exclude_ids: Cluster IDs to exclude from results.
+
+        Returns:
+            List of (cluster_id, similarity_score) tuples, ordered best-first.
+            Empty list if vector search is not supported by this backend.
+        """
+        return []
 
     @abstractmethod
     def clear_all(self) -> None:
