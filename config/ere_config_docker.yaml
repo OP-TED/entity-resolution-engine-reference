@@ -58,9 +58,13 @@ clustering:
   # Similarity algorithm: "cosine", "jaccard", or "levenshtein".
   similarity_algorithm: "cosine"
   # Quality enhancement parameters
-  identifier_exact_match_boost: 0.15
-  identifier_mismatch_penalty: 0.20
+  identifier_exact_match_boost: 0.30
+  identifier_mismatch_penalty: 0.05
   representative_update_threshold: 0.95
+  # Blocking key pre-filter (Q4) — reduces comparison space at scale.
+  # When enabled, only clusters sharing a blocking key are compared.
+  # Disable for small datasets; enable for 10K+ clusters.
+  blocking_enabled: false
 
 # ─── Storage ────────────────────────────────────────────────────────────────
 storage:

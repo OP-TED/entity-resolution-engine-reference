@@ -69,6 +69,10 @@ clustering:
   #          "levenshtein" (edit-distance based).
   # Production EREs should replace these with domain-specific embeddings.
   similarity_algorithm: "cosine"
+  # Blocking key pre-filter (Q4) — reduces comparison space at scale.
+  # When enabled, only clusters sharing a blocking key are compared.
+  # Disable for small datasets; enable for 10K+ clusters.
+  blocking_enabled: false
 
 # ─── Storage ────────────────────────────────────────────────────────────────
 # Controls where clusters and entity mentions are persisted.

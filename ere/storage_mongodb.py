@@ -118,6 +118,10 @@ class MongoDBStorage(StorageBackend):
             [("entity_type", 1)],
             name="cluster_entity_type",
         )
+        self._clusters.create_index(
+            [("blocking_keys", 1)],
+            name="cluster_blocking_keys",
+        )
 
         # ── Atlas Vector Search indexes (MongoDB 8.0+) ────────────────────────
         # These enable $vectorSearch queries with HNSW-backed ANN search.
@@ -252,6 +256,7 @@ class MongoDBStorage(StorageBackend):
             "representative_content": 1,
             "representative_source_id": 1,
             "representative_request_id": 1,
+            "blocking_keys": 1,
             "_id": 0,
         }
 
@@ -265,6 +270,7 @@ class MongoDBStorage(StorageBackend):
                 representative_source_id=doc.get("representative_source_id"),
                 representative_request_id=doc.get("representative_request_id"),
                 members=[],  # Not loaded — use get_cluster() for full details
+                blocking_keys=doc.get("blocking_keys", []),
             ))
 
         return clusters
@@ -283,6 +289,7 @@ class MongoDBStorage(StorageBackend):
             "representative_request_id": cluster.representative_request_id,
             "members": [self._member_to_doc(m) for m in cluster.members],
             "embedding": cluster.embedding,
+            "blocking_keys": cluster.blocking_keys,
         }
 
         self._clusters.insert_one(doc)
@@ -446,9 +453,59 @@ class MongoDBStorage(StorageBackend):
         self._clusters.delete_many({})
         logger.info("MongoDB storage cleared (all entities and clusters removed)")
 
+    def find_clusters_by_blocking_keys(
+        self, keys: list[str], entity_type: str
+    ) -> list[Cluster]:
+        """Find clusters that share at least one blocking key.
+
+        Uses a MongoDB $in query on the blocking_keys array field combined
+        with an entity_type filter for efficient retrieval.
+
+        Args:
+            keys: Blocking keys computed from the incoming entity.
+            entity_type: Filter clusters by entity type.
+
+        Returns:
+            List of clusters sharing at least one blocking key.
+        """
+        query = {
+            "entity_type": entity_type,
+            "blocking_keys": {"$in": keys},
+        }
+        projection = {
+            "cluster_id": 1,
+            "entity_type": 1,
+            "embedding": 1,
+            "representative_content": 1,
+            "representative_source_id": 1,
+            "representative_request_id": 1,
+            "blocking_keys": 1,
+            "_id": 0,
+        }
+
+        clusters = []
+        for doc in self._clusters.find(query, projection):
+            clusters.append(Cluster(
+                cluster_id=doc["cluster_id"],
+                entity_type=doc["entity_type"],
+                embedding=doc.get("embedding"),
+                representative_content=doc.get("representative_content"),
+                representative_source_id=doc.get("representative_source_id"),
+                representative_request_id=doc.get("representative_request_id"),
+                members=[],
+                blocking_keys=doc.get("blocking_keys", []),
+            ))
+
+        logger.info(
+            "storage-find_clusters_by_blocking_keys keys=%s type=%s found=%d",
+            keys, entity_type, len(clusters),
+        )
+        return clusters
+
     def update_cluster_representative(
         self, cluster_id: str, source_id: str, request_id: str,
         content: str, embedding: list[float] | None = None,
+        blocking_keys: list[str] | None = None,
     ) -> None:
         """Update representative and re-score all members against new embedding."""
         from ere.similarity_utils import cosine_similarity
@@ -459,6 +516,8 @@ class MongoDBStorage(StorageBackend):
             "representative_content": content,
             "embedding": embedding,
         }
+        if blocking_keys is not None:
+            update_doc["blocking_keys"] = blocking_keys
         self._clusters.update_one(
             {"cluster_id": cluster_id},
             {"$set": update_doc},
@@ -540,4 +599,5 @@ class MongoDBStorage(StorageBackend):
             representative_source_id=doc.get("representative_source_id"),
             representative_request_id=doc.get("representative_request_id"),
             embedding=doc.get("embedding"),
+            blocking_keys=doc.get("blocking_keys", []),
         )

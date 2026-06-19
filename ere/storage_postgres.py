@@ -404,6 +404,7 @@ class PostgresStorage(StorageBackend):
     def update_cluster_representative(
         self, cluster_id: str, source_id: str, request_id: str,
         content: str, embedding: list[float] | None = None,
+        blocking_keys: list[str] | None = None,
     ) -> None:
         """Update representative content and embedding."""
         embedding_str = str(embedding) if embedding is not None else None
