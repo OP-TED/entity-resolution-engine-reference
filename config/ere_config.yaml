@@ -57,10 +57,10 @@ clustering:
   # Entities below this threshold create a new singleton cluster.
   # Higher = stricter matching (fewer false positives, more singletons).
   # Lower = looser matching (more merges, risk of false positives).
-  similarity_threshold: 0.85
+  similarity_threshold: 0.75
   # Confidence threshold for including a cluster in the candidate list.
   # Clusters scoring below this are excluded from the response entirely.
-  confidence_threshold: 0.70
+  confidence_threshold: 0.50
   # Maximum number of candidate clusters to return per response.
   # ERS selects positionally (candidates[0] is the primary assignment).
   max_candidates: 5
@@ -171,7 +171,7 @@ property_extraction:
   ORGANIZATION:
     - name: "legal_name"
       xpath: "org:Organization/epo:hasLegalName"
-      weight: 5.0
+      weight: 3.0
       filter: ["trim", "uppercase", "strip_company_suffixes", "strip_dots"]
     - name: "legal_identifier"
       xpath: "org:Organization/epo:hasLegalIdentifier"
@@ -179,31 +179,31 @@ property_extraction:
       filter: ["uppercase", "alphanumeric"]
     - name: "email"
       xpath: "epo:hasPrimaryContactPoint/cccev:email"
-      weight: 1.0
+      weight: 0.0
       filter: ["strip_spaces", "lowercase"]
     - name: "telephone"
       xpath: "epo:hasPrimaryContactPoint/cccev:telephone"
-      weight: 1.0
+      weight: 0.0
       filter: ["strip_telephone_chars"]
     - name: "country_code"
       xpath: "cccev:registeredAddress/epo:hasCountryCode"
-      weight: 0.5
+      weight: 1.0
       filter: ["trim", "last_part_of_url"]
     - name: "nuts_code"
       xpath: "cccev:registeredAddress/epo:hasNutsCode"
-      weight: 0.5
+      weight: 0.0
       filter: ["trim", "last_part_of_url"]
     - name: "post_code"
       xpath: "cccev:registeredAddress/locn:postCode"
-      weight: 0.5
+      weight: 0.0
       filter: ["uppercase", "alphanumeric"]
     - name: "post_name"
       xpath: "cccev:registeredAddress/locn:postName"
-      weight: 1.0
+      weight: 0.0
       filter: ["uppercase", "remove_special_characters", "strip_dots", "strip_spaces"]
     - name: "full_address"
       xpath: "cccev:registeredAddress//locn:fullAddress"
-      weight: 1.0
+      weight: 0.0
       filter: ["uppercase", "remove_special_characters", "strip_dots", "strip_spaces"]
 
 # ─── Operational Limits ─────────────────────────────────────────────────────

@@ -52,7 +52,7 @@ clustering:
   # Minimum similarity score to assign an entity to an existing cluster.
   similarity_threshold: 0.75
   # Minimum confidence to include a cluster in the candidate list.
-  confidence_threshold: 0.5
+  confidence_threshold: 0.50
   # Maximum number of candidate clusters returned per response.
   max_candidates: 5
   # Similarity algorithm: "cosine", "jaccard", or "levenshtein".

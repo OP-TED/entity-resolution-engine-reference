@@ -256,6 +256,7 @@ class MongoDBStorage(StorageBackend):
             "representative_source_id": cluster.representative_source_id,
             "representative_request_id": cluster.representative_request_id,
             "members": [self._member_to_doc(m) for m in cluster.members],
+            "embedding": cluster.embedding,
         }
 
         self._clusters.insert_one(doc)
@@ -489,4 +490,5 @@ class MongoDBStorage(StorageBackend):
             representative_content=doc.get("representative_content"),
             representative_source_id=doc.get("representative_source_id"),
             representative_request_id=doc.get("representative_request_id"),
+            embedding=doc.get("embedding"),
         )
