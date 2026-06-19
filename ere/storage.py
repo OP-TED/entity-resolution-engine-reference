@@ -265,6 +265,24 @@ class StorageBackend(ABC):
         return []
 
     @abstractmethod
+    def update_cluster_representative(
+        self, cluster_id: str, source_id: str, request_id: str,
+        content: str, embedding: list[float] | None = None,
+    ) -> None:
+        """Update the cluster's representative entity and embedding.
+        
+        Also re-scores all existing members against the new representative embedding.
+        
+        Args:
+            cluster_id: The cluster to update.
+            source_id: New representative's source_id.
+            request_id: New representative's request_id.
+            content: New representative's TTL content.
+            embedding: New representative's embedding vector.
+        """
+        ...
+
+    @abstractmethod
     def clear_all(self) -> None:
         """Remove all stored data (used for rebuild operations)."""
         ...
@@ -366,6 +384,30 @@ class InMemoryStorage(StorageBackend):
         self._entities.clear()
         self._clusters.clear()
         logger.info("storage-clear_all")
+
+    def update_cluster_representative(
+        self, cluster_id: str, source_id: str, request_id: str,
+        content: str, embedding: list[float] | None = None,
+    ) -> None:
+        from ere.similarity_utils import cosine_similarity
+        with self._lock:
+            cluster = self._clusters.get(cluster_id)
+            if cluster is None:
+                return
+            cluster.representative_source_id = source_id
+            cluster.representative_request_id = request_id
+            cluster.representative_content = content
+            cluster.embedding = embedding
+            # Re-score existing members against new representative
+            if embedding:
+                for member in cluster.members:
+                    entity = self._entities.get(
+                        self._entity_key(member.source_id, member.request_id, member.entity_type)
+                    )
+                    if entity and entity.embedding:
+                        member.similarity_score = cosine_similarity(entity.embedding, embedding)
+                        member.confidence_score = member.similarity_score
+        logger.info("storage-update_cluster_representative cluster=%.20s rep=%s/%s", cluster_id, source_id, request_id)
 
 
 # ─── Factory ─────────────────────────────────────────────────────────────────

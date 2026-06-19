@@ -145,6 +145,21 @@ class ClusteringConfig(BaseModel):
         default="cosine", description="Algorithm: cosine, jaccard, levenshtein"
     )
 
+    # ─── Quality Enhancement Parameters ─────────────────────────────────────
+    identifier_exact_match_boost: float = Field(
+        default=0.15, ge=0.0, le=0.5,
+        description="Score boost when legal_identifier matches exactly (Q1)"
+    )
+    identifier_mismatch_penalty: float = Field(
+        default=0.20, ge=0.0, le=0.5,
+        description="Score penalty when legal_identifiers are both present but different (Q6)"
+    )
+    representative_update_threshold: float = Field(
+        default=0.95, ge=0.0, le=1.0,
+        description="Min similarity to consider updating the representative (Q7). "
+        "New entity must also have more extracted properties than current representative."
+    )
+
 
 class StorageMongoConfig(BaseModel):
     """MongoDB storage backend parameters.

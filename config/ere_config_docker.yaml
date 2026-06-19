@@ -57,6 +57,10 @@ clustering:
   max_candidates: 5
   # Similarity algorithm: "cosine", "jaccard", or "levenshtein".
   similarity_algorithm: "cosine"
+  # Quality enhancement parameters
+  identifier_exact_match_boost: 0.15
+  identifier_mismatch_penalty: 0.20
+  representative_update_threshold: 0.95
 
 # ─── Storage ────────────────────────────────────────────────────────────────
 storage:

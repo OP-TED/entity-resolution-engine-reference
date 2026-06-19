@@ -401,6 +401,23 @@ class PostgresStorage(StorageBackend):
 
         logger.info("PostgreSQL storage cleared (all tables truncated)")
 
+    def update_cluster_representative(
+        self, cluster_id: str, source_id: str, request_id: str,
+        content: str, embedding: list[float] | None = None,
+    ) -> None:
+        """Update representative content and embedding."""
+        embedding_str = str(embedding) if embedding is not None else None
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE clusters
+                SET representative_content = %s, embedding = %s::vector
+                WHERE cluster_id = %s
+                """,
+                (content, embedding_str, cluster_id),
+            )
+        logger.info("storage-update_cluster_representative cluster=%.20s rep=%s/%s", cluster_id, source_id, request_id)
+
     # ─── pgvector-specific Methods ───────────────────────────────────────────
 
     def store_cluster_embedding(self, cluster_id: str, embedding: list[float]) -> None:

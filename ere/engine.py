@@ -410,6 +410,18 @@ class ResolutionEngine:
         # Sort by similarity descending (best match first)
         scored_clusters.sort(key=lambda x: x[1], reverse=True)
 
+        # Q1/Q6: Apply identifier-based score adjustments
+        if scored_clusters and parsed_representation:
+            import json
+            try:
+                entity_properties = json.loads(parsed_representation)
+            except (json.JSONDecodeError, TypeError):
+                entity_properties = None
+            if entity_properties:
+                scored_clusters = self._apply_identifier_adjustments(scored_clusters, entity_properties)
+                # Re-sort after adjustment
+                scored_clusters.sort(key=lambda x: x[1], reverse=True)
+
         logger.info(
             "engine-resolve SIMILARITY clusters_checked=%d above_threshold=%d best=%.4f",
             len(scored_clusters),
@@ -445,6 +457,18 @@ class ResolutionEngine:
                 similarity_score=best_score,
                 confidence_score=best_score,
             )
+
+            # Q7: Consider updating representative if new entity is more complete
+            if parsed_representation:
+                import json
+                try:
+                    entity_props = json.loads(parsed_representation)
+                except (json.JSONDecodeError, TypeError):
+                    entity_props = None
+                if entity_props:
+                    self._maybe_update_representative(
+                        best_cluster.cluster_id, stored_entity, best_score, entity_props
+                    )
 
             # Build candidate list (up to max_candidates)
             for cluster, score in scored_clusters[: self._config.max_candidates]:
@@ -633,3 +657,109 @@ class ResolutionEngine:
         """
         composite = f"{identifier.source_id}{identifier.request_id}{identifier.entity_type}"
         return hashlib.sha256(composite.encode()).hexdigest()
+
+    def _apply_identifier_adjustments(
+        self,
+        scored_clusters: list[tuple[Cluster, float]],
+        entity_properties: dict[str, str] | None,
+    ) -> list[tuple[Cluster, float]]:
+        """Apply Q1 (exact-match boost) and Q6 (mismatch penalty) based on legal_identifier.
+        
+        Compares the incoming entity's legal_identifier against each cluster representative's
+        stored parsed_representation to adjust similarity scores.
+        """
+        if not entity_properties:
+            return scored_clusters
+        
+        incoming_id = entity_properties.get("legal_identifier", "").strip()
+        if not incoming_id:
+            return scored_clusters
+        
+        adjusted: list[tuple[Cluster, float]] = []
+        for cluster, score in scored_clusters:
+            # Get the representative's parsed_representation to compare identifiers
+            rep_id = ""
+            if cluster.representative_source_id and cluster.representative_request_id:
+                rep_entity = self._storage.get_entity(
+                    cluster.representative_source_id,
+                    cluster.representative_request_id,
+                    cluster.entity_type,
+                )
+                if rep_entity and rep_entity.parsed_representation:
+                    import json
+                    try:
+                        rep_props = json.loads(rep_entity.parsed_representation)
+                        rep_id = rep_props.get("legal_identifier", "").strip()
+                    except (json.JSONDecodeError, TypeError):
+                        pass
+            
+            if rep_id and incoming_id:
+                if incoming_id == rep_id:
+                    # Q1: Exact match boost
+                    score = min(1.0, score + self._config.identifier_exact_match_boost)
+                    logger.debug("Q1 identifier boost: %s == %s, score=%.4f", incoming_id, rep_id, score)
+                else:
+                    # Q6: Mismatch penalty
+                    score = max(0.0, score - self._config.identifier_mismatch_penalty)
+                    logger.debug("Q6 identifier penalty: %s != %s, score=%.4f", incoming_id, rep_id, score)
+            
+            adjusted.append((cluster, score))
+        
+        return adjusted
+
+    def _maybe_update_representative(
+        self,
+        cluster_id: str,
+        new_entity: StoredEntity,
+        similarity_score: float,
+        new_properties: dict[str, str] | None,
+    ) -> None:
+        """Q7: Update representative if new entity is near-identical and more complete.
+        
+        Conditions for update:
+        1. similarity_score >= representative_update_threshold (near-exact match)
+        2. New entity has MORE non-empty extracted properties than current representative
+        """
+        if similarity_score < self._config.representative_update_threshold:
+            return
+        if not new_properties or not new_entity.embedding:
+            return
+        
+        # Count properties in new entity
+        new_prop_count = sum(1 for v in new_properties.values() if v)
+        
+        # Get current representative's property count
+        cluster = self._storage.get_cluster(cluster_id)
+        if not cluster or not cluster.representative_source_id:
+            return
+        
+        rep_entity = self._storage.get_entity(
+            cluster.representative_source_id,
+            cluster.representative_request_id,
+            cluster.entity_type,
+        )
+        if not rep_entity:
+            return
+        
+        rep_prop_count = 0
+        if rep_entity.parsed_representation:
+            import json
+            try:
+                rep_props = json.loads(rep_entity.parsed_representation)
+                rep_prop_count = sum(1 for v in rep_props.values() if v)
+            except (json.JSONDecodeError, TypeError):
+                pass
+        
+        if new_prop_count > rep_prop_count:
+            logger.info(
+                "Q7 representative update: cluster=%.20s new_rep=%s/%s (props: %d > %d)",
+                cluster_id, new_entity.source_id, new_entity.request_id,
+                new_prop_count, rep_prop_count,
+            )
+            self._storage.update_cluster_representative(
+                cluster_id,
+                source_id=new_entity.source_id,
+                request_id=new_entity.request_id,
+                content=new_entity.content,
+                embedding=new_entity.embedding,
+            )
