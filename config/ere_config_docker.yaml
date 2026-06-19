@@ -27,8 +27,6 @@ service:
   supported_entity_types:
     - "ORGANIZATION"
     - "PERSON"
-    - "http://www.w3.org/ns/org#Organization"
-    - "http://xmlns.com/foaf/0.1/Person"
 
 # ─── Messaging / Transport ──────────────────────────────────────────────────
 messaging:
@@ -59,9 +57,9 @@ clustering:
   similarity_algorithm: "cosine"
   # Quality enhancement parameters
   identifier_exact_match_boost: 0.30
-  identifier_mismatch_penalty: 0.05
-  representative_update_threshold: 0.95
-  # Blocking key pre-filter (Q4) — reduces comparison space at scale.
+  identifier_mismatch_penalty: 0.02
+  representative_update_threshold: 0.90
+  # Blocking key pre-filter — reduces comparison space at scale.
   # When enabled, only clusters sharing a blocking key are compared.
   # Disable for small datasets; enable for 10K+ clusters.
   blocking_enabled: false
@@ -103,19 +101,19 @@ property_extraction:
   ORGANIZATION:
     - name: "legal_name"
       xpath: "org:Organization/epo:hasLegalName"
-      weight: 5.0
+      weight: 4.0
       filter: ["trim", "uppercase", "strip_company_suffixes", "strip_dots"]
     - name: "legal_identifier"
       xpath: "org:Organization/epo:hasLegalIdentifier"
-      weight: 1.0
+      weight: 2.0
       filter: ["uppercase", "alphanumeric"]
     - name: "email"
       xpath: "epo:hasPrimaryContactPoint/cccev:email"
-      weight: 0.1
+      weight: 0.0
       filter: ["strip_spaces", "lowercase"]
     - name: "telephone"
       xpath: "epo:hasPrimaryContactPoint/cccev:telephone"
-      weight: 0.1
+      weight: 0.0
       filter: ["strip_telephone_chars"]
     - name: "country_code"
       xpath: "cccev:registeredAddress/epo:hasCountryCode"
@@ -123,19 +121,19 @@ property_extraction:
       filter: ["trim", "last_part_of_url"]
     - name: "nuts_code"
       xpath: "cccev:registeredAddress/epo:hasNutsCode"
-      weight: 0.1
+      weight: 0.0
       filter: ["trim", "last_part_of_url"]
     - name: "post_code"
       xpath: "cccev:registeredAddress/locn:postCode"
-      weight: 0.1
+      weight: 0.0
       filter: ["uppercase", "alphanumeric"]
     - name: "post_name"
       xpath: "cccev:registeredAddress/locn:postName"
-      weight: 0.1
+      weight: 0.0
       filter: ["uppercase", "remove_special_characters", "strip_dots", "strip_spaces"]
     - name: "full_address"
       xpath: "cccev:registeredAddress//locn:fullAddress"
-      weight: 0.1
+      weight: 0.0
       filter: ["uppercase", "remove_special_characters", "strip_dots"]
 
 # ─── Operational Limits ─────────────────────────────────────────────────────
