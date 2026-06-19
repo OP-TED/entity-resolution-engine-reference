@@ -446,6 +446,51 @@ class MongoDBStorage(StorageBackend):
         self._clusters.delete_many({})
         logger.info("MongoDB storage cleared (all entities and clusters removed)")
 
+    def update_cluster_representative(
+        self, cluster_id: str, source_id: str, request_id: str,
+        content: str, embedding: list[float] | None = None,
+    ) -> None:
+        """Update representative and re-score all members against new embedding."""
+        from ere.similarity_utils import cosine_similarity
+        
+        update_doc = {
+            "representative_source_id": source_id,
+            "representative_request_id": request_id,
+            "representative_content": content,
+            "embedding": embedding,
+        }
+        self._clusters.update_one(
+            {"cluster_id": cluster_id},
+            {"$set": update_doc},
+        )
+        
+        # Re-score members if embedding is available
+        if embedding:
+            cluster_doc = self._clusters.find_one(
+                {"cluster_id": cluster_id},
+                {"members": 1}
+            )
+            if cluster_doc and cluster_doc.get("members"):
+                updated_members = []
+                for member_doc in cluster_doc["members"]:
+                    entity = self.get_entity(
+                        member_doc["source_id"],
+                        member_doc["request_id"],
+                        member_doc["entity_type"],
+                    )
+                    if entity and entity.embedding:
+                        new_score = cosine_similarity(entity.embedding, embedding)
+                        member_doc["similarity_score"] = new_score
+                        member_doc["confidence_score"] = new_score
+                    updated_members.append(member_doc)
+                
+                self._clusters.update_one(
+                    {"cluster_id": cluster_id},
+                    {"$set": {"members": updated_members}},
+                )
+        
+        logger.info("storage-update_cluster_representative cluster=%.20s rep=%s/%s", cluster_id, source_id, request_id)
+
     # ─── Private Helpers ─────────────────────────────────────────────────────
 
     @staticmethod
