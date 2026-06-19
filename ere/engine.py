@@ -49,6 +49,8 @@ import logging
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 from ere.config import ClusteringConfig
 from ere.models import ClusterReference, EntityMention, EntityMentionIdentifier
 from ere.similarity_utils import cosine_similarity
@@ -374,14 +376,18 @@ class ResolutionEngine:
             )
 
             if vector_results:
-                # Vector search returned results — fetch only the matched clusters
+                # Vector search returned results — no need to fetch full cluster documents.
+                # We only need cluster_id and score for the candidate list.
                 for cluster_id, score in vector_results:
                     if cluster_id in excluded:
                         continue
                     if score >= self._config.confidence_threshold:
-                        cluster = self._storage.get_cluster(cluster_id)
-                        if cluster:
-                            scored_clusters.append((cluster, score))
+                        # Use a lightweight Cluster with just the ID for candidate building
+                        cluster = Cluster(
+                            cluster_id=cluster_id,
+                            entity_type=entity_type,
+                        )
+                        scored_clusters.append((cluster, score))
 
                 logger.info(
                     "engine-resolve SIMILARITY method=vector_search clusters_found=%d best=%.4f",
@@ -556,32 +562,59 @@ class ResolutionEngine:
     ) -> list[tuple[Cluster, float]]:
         """Brute-force similarity loop — fallback when vector search is unavailable.
 
-        Iterates over all clusters, computes similarity using embeddings
-        (stored on the cluster) or text-based fallback.
+        Uses vectorized numpy matrix multiplication when embeddings are available,
+        falling back to per-cluster text similarity otherwise.
         """
-        scored: list[tuple[Cluster, float]] = []
+        # Separate clusters into those with embeddings and those without
+        embed_clusters: list[Cluster] = []
+        embed_vectors: list[list[float]] = []
+        text_clusters: list[Cluster] = []
+
         for cluster in clusters:
             if cluster.cluster_id in excluded:
                 continue
-
-            # Use cluster's stored embedding for vector comparison
             if embedding and cluster.embedding:
-                similarity = cosine_similarity(embedding, cluster.embedding)
+                embed_clusters.append(cluster)
+                embed_vectors.append(cluster.embedding)
             else:
-                # Fallback: text-based similarity on raw content
-                representative = cluster.representative_content or ""
-                if not representative:
-                    continue
-                similarity = self._similarity.compute(content, representative)
+                text_clusters.append(cluster)
 
+        scored: list[tuple[Cluster, float]] = []
+
+        # Vectorized cosine similarity for all clusters with embeddings
+        if embed_clusters and embedding:
+            query_vec = np.asarray(embedding, dtype=np.float64)
+            query_norm = np.linalg.norm(query_vec)
+            if query_norm > 0.0:
+                matrix = np.array(embed_vectors, dtype=np.float64)
+                # Compute all cosine similarities in one matrix operation
+                norms = np.linalg.norm(matrix, axis=1)
+                # Avoid division by zero
+                valid_mask = norms > 0.0
+                similarities = np.zeros(len(embed_clusters))
+                if valid_mask.any():
+                    dots = matrix[valid_mask] @ query_vec
+                    similarities[valid_mask] = dots / (norms[valid_mask] * query_norm)
+
+                for i, cluster in enumerate(embed_clusters):
+                    sim = float(max(0.0, min(1.0, similarities[i])))
+                    if sim >= self._config.confidence_threshold:
+                        scored.append((cluster, sim))
+
+        # Text-based fallback for clusters without embeddings
+        for cluster in text_clusters:
+            representative = cluster.representative_content or ""
+            if not representative:
+                continue
+            similarity = self._similarity.compute(content, representative)
             if similarity >= self._config.confidence_threshold:
                 scored.append((cluster, similarity))
 
         logger.info(
             "engine-resolve SIMILARITY method=brute_force clusters_checked=%d above_confidence=%d best=%.4f",
-            len(clusters),
+            len(embed_clusters) + len(text_clusters),
             len(scored),
-            scored[0][1] if scored else 0.0,
+            max((s for _, s in scored), default=0.0),
         )
         return scored
 

@@ -227,6 +227,12 @@ def main() -> None:
             )
             raise SystemExit(1)
 
+    # Warm up the embedding model (loads weights into memory on first call)
+    if embedder and config.storage.backend not in ("mongodb", "postgres"):
+        logger.info("Warming up embedding model...")
+        embedder.embed("warmup")
+        logger.info("Embedding model ready.")
+
     # Register signal handlers for graceful shutdown
     signal.signal(signal.SIGINT, _signal_handler)
     signal.signal(signal.SIGTERM, _signal_handler)
