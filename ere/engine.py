@@ -46,6 +46,7 @@ Design Principles:
 
 import hashlib
 import logging
+import threading
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
@@ -273,6 +274,9 @@ class ResolutionEngine:
         self._embedder = embedder
         self._property_pipelines = property_pipelines or {}
         self._similarity = create_similarity_algorithm(config.similarity_algorithm)
+        # Per-entity-type locks to serialize singleton cluster creation
+        self._singleton_locks: dict[str, threading.Lock] = {}
+        self._singleton_locks_guard = threading.Lock()
 
     def resolve(
         self,
@@ -506,9 +510,13 @@ class ResolutionEngine:
                 )
         else:
             # No sufficient match — create a new singleton cluster.
-            # But first: final dedup check to prevent race conditions where
-            # concurrent workers create identical singletons. Do a direct
-            # brute-force scan (bypasses vector search which may have stale index).
+            # Use a distributed lock to prevent concurrent workers from creating
+            # duplicate singletons for identical entities. Only one worker at a
+            # time can create a new cluster for this entity_type.
+            import time as _time
+
+            # Final dedup check: brute-force scan to catch clusters created by
+            # other workers that aren't yet in the vector search index.
             if embedding:
                 all_clusters = self._storage.get_all_clusters(entity_type=entity_type)
                 if all_clusters:
@@ -517,10 +525,9 @@ class ResolutionEngine:
                     )
                     dedup_results.sort(key=lambda x: x[1], reverse=True)
                     if dedup_results and dedup_results[0][1] >= self._config.similarity_threshold:
-                        # Found a match on retry — assign to existing cluster instead
                         best_cluster, best_score = dedup_results[0]
                         logger.info(
-                            "engine-resolve DEDUP_CATCH cluster=%.20s score=%.4f (avoided duplicate singleton)",
+                            "engine-resolve DEDUP_CATCH cluster=%.20s score=%.4f",
                             best_cluster.cluster_id, best_score,
                         )
                         stored_entity = StoredEntity(
@@ -545,7 +552,60 @@ class ResolutionEngine:
                                 similarity_score=best_score,
                             )
                         )
+                        logger.info(
+                            "Resolved entity %s/%s — %d candidate(s), primary: %s",
+                            entity_mention.identifier.source_id,
+                            entity_mention.identifier.request_id,
+                            len(candidates),
+                            candidates[0].cluster_id if candidates else "none",
+                        )
+                        return ResolutionResult(
+                            entity_mention_id=entity_mention.identifier,
+                            candidates=candidates,
+                        )
 
+            # Acquire a blocking lock to serialize singleton creation per entity_type.
+            # This prevents N workers from all creating singletons simultaneously.
+            # After acquiring, re-check if another worker already created a matching cluster.
+            self._acquire_singleton_lock(entity_type)
+
+            # Post-lock check: another worker may have created a cluster while we waited
+            if embedding:
+                all_clusters = self._storage.get_all_clusters(entity_type=entity_type)
+                if all_clusters:
+                    post_lock_results = self._compute_similarity_loop(
+                        all_clusters, excluded, embedding, content
+                    )
+                    post_lock_results.sort(key=lambda x: x[1], reverse=True)
+                    if post_lock_results and post_lock_results[0][1] >= self._config.similarity_threshold:
+                        best_cluster, best_score = post_lock_results[0]
+                        logger.info(
+                            "engine-resolve POST_LOCK_MATCH cluster=%.20s score=%.4f",
+                            best_cluster.cluster_id, best_score,
+                        )
+                        stored_entity = StoredEntity(
+                            source_id=entity_mention.identifier.source_id,
+                            request_id=entity_mention.identifier.request_id,
+                            entity_type=entity_type,
+                            content=content,
+                            content_type=entity_mention.content_type,
+                            cluster_id=best_cluster.cluster_id,
+                            parsed_representation=parsed_representation,
+                            embedding=embedding,
+                        )
+                        self._storage.store_entity(stored_entity)
+                        self._storage.add_entity_to_cluster(
+                            best_cluster.cluster_id, stored_entity,
+                            similarity_score=best_score, confidence_score=best_score,
+                        )
+                        self._release_singleton_lock(entity_type)
+                        candidates.append(
+                            ClusterReference(
+                                cluster_id=best_cluster.cluster_id,
+                                confidence_score=best_score,
+                                similarity_score=best_score,
+                            )
+                        )
                         logger.info(
                             "Resolved entity %s/%s — %d candidate(s), primary: %s",
                             entity_mention.identifier.source_id,
@@ -642,6 +702,9 @@ class ResolutionEngine:
                     )
                 )
 
+            # Release the singleton creation lock
+            self._release_singleton_lock(entity_type)
+
         logger.info(
             "Resolved entity %s/%s — %d candidate(s), primary: %s",
             entity_mention.identifier.source_id,
@@ -719,6 +782,32 @@ class ResolutionEngine:
             max((s for _, s in scored), default=0.0),
         )
         return scored
+
+    def _acquire_singleton_lock(self, entity_type: str) -> bool:
+        """Acquire a per-entity-type lock for singleton creation (blocking).
+
+        Blocks until the lock is available. Returns True always.
+        Workers serialize through this lock when creating new clusters
+        to prevent duplicate singletons for identical entities.
+        """
+        with self._singleton_locks_guard:
+            if entity_type not in self._singleton_locks:
+                self._singleton_locks[entity_type] = threading.Lock()
+            lock = self._singleton_locks[entity_type]
+
+        lock.acquire()
+        return True
+
+    def _release_singleton_lock(self, entity_type: str) -> None:
+        """Release the per-entity-type singleton creation lock."""
+        with self._singleton_locks_guard:
+            lock = self._singleton_locks.get(entity_type)
+        if lock:
+            try:
+                lock.release()
+                logger.debug("Singleton lock RELEASED for entity_type=%s", entity_type)
+            except RuntimeError:
+                pass  # Lock wasn't held (defensive)
 
     def _compute_canonical_id(self, identifier: EntityMentionIdentifier) -> str:
         """
