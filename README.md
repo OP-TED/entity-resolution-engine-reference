@@ -4,6 +4,22 @@ A modular, configurable Entity Resolution Engine (ERE) prototype that implements
 
 This template provides a working skeleton for building conformant ERE implementations, complete with BDD test cases, pluggable storage backends (MongoDB, PostgreSQL+pgvector), YAML-based configuration, Docker deployment, and structured traffic logging for use as an ERS testing platform.
 
+## Key Features
+
+- **Pluggable storage backends** — InMemory, MongoDB 8.2 with mongot vector search, PostgreSQL + pgvector
+- **Pluggable messaging** — InMemory (testing) or Redis with connection pool
+- **Concurrent workers** — Configurable thread pool (1–32 workers) for parallel request processing
+- **Property extraction pipeline** — Parse RDF/TTL content, extract structured properties, apply preprocessing filters, batch-embed, and combine with configurable weights
+- **Quality enhancements** — Identifier exact-match boost (Q1), blocking key pre-filter (Q4), identifier mismatch penalty (Q6), representative update with re-scoring (Q7)
+- **Blocking keys** — Deterministic key partitioning to reduce similarity comparison space at scale
+- **Health check endpoint** — HTTP liveness/readiness probes for container orchestrators
+- **Per-entity-type singleton lock** — Prevents duplicate cluster creation under concurrent load
+- **Representative update** — Replaces cluster representative when a near-identical entity has more extracted properties, with automatic member re-scoring
+- **Vector search** — Native `$vectorSearch` via MongoDB mongot sidecar or pgvector HNSW indexes
+- **Vectorized similarity** — NumPy matrix multiplication for batch cosine computation in the fallback loop
+- **Two-tier embedding cache** — In-memory LRU + filesystem cache with automatic eviction
+- **Structured traffic logging** — Colour-coded console output for all incoming/outgoing messages
+
 ## Architecture
 
 The ERE Service is composed of loosely-coupled components, each with a single responsibility:
@@ -15,6 +31,9 @@ graph TB
         Config[config.py<br/>YAML Config]
         Service[service.py<br/>Orchestrator]
         Engine[engine.py<br/>Resolution Logic]
+        PropertyPipeline[property_extraction.py<br/>RDF Extraction Pipeline]
+        Blocking[blocking.py<br/>Blocking Keys]
+        Health[health.py<br/>HTTP Health Probes]
         Messaging[messaging.py<br/>Transport Layer]
         Storage[storage.py<br/>Persistence Interface]
         Embedder[embedder.py<br/>Text Embeddings]
@@ -24,22 +43,25 @@ graph TB
 
     subgraph Storage Backends
         InMemory[InMemoryStorage]
-        MongoDB[MongoDBStorage]
+        MongoDB[MongoDBStorage<br/>MongoDB 8.2 + mongot]
         Postgres[PostgresStorage + pgvector]
     end
 
     subgraph Messaging Backends
         InMemBroker[InMemoryBroker]
-        RedisBroker[RedisBroker]
+        RedisBroker[RedisBroker<br/>ConnectionPool]
     end
 
     Main --> Config
     Main --> Service
+    Main --> Health
     Service --> Engine
     Service --> Messaging
     Service --> Traffic
     Engine --> Storage
     Engine --> Embedder
+    Engine --> PropertyPipeline
+    Engine --> Blocking
     Storage --> InMemory
     Storage --> MongoDB
     Storage --> Postgres
@@ -49,14 +71,13 @@ graph TB
 
 ### Resolution Request Flow
 
-The primary message flow shows an end-to-end resolution from client through the service:
-
 ```mermaid
 sequenceDiagram
     participant Client as ERE Client (CLI)
     participant Redis as Redis Broker
     participant Service as EREService
     participant Engine as ResolutionEngine
+    participant Pipeline as PropertyExtractionPipeline
     participant Storage as StorageBackend
     participant Embedder as HuggingFaceEmbedder
 
@@ -64,17 +85,26 @@ sequenceDiagram
     Redis-->>Service: BLPOP ere_requests
     Service->>Service: _validate_request()
     Service->>Engine: resolve(entity_mention, proposed, excluded)
-    Engine->>Embedder: embed(content)
-    Embedder-->>Engine: vector[384]
-    Engine->>Storage: get_all_clusters(entity_type)
-    Storage-->>Engine: existing_clusters[]
-    loop For each cluster
-        Engine->>Engine: compute_similarity(content, representative)
+    alt TTL content + pipeline configured
+        Engine->>Pipeline: extract_and_embed(content)
+        Pipeline->>Pipeline: parse → extract → preprocess
+        Pipeline->>Embedder: embed_many(property_values)
+        Embedder-->>Pipeline: vectors[]
+        Pipeline->>Pipeline: combine_weighted_embeddings()
+        Pipeline-->>Engine: ExtractionResult(embedding, parsed_repr)
+    else Full-content embedding
+        Engine->>Embedder: embed(content)
+        Embedder-->>Engine: vector[384]
     end
+    Engine->>Storage: find_similar_clusters(embedding, type)
+    Storage-->>Engine: [(cluster_id, score)]
     alt similarity >= threshold
         Engine->>Storage: store_entity + add_entity_to_cluster
-    else new singleton
+        Engine->>Engine: _maybe_update_representative (Q7)
+    else new singleton (with lock)
+        Engine->>Engine: _acquire_singleton_lock(entity_type)
         Engine->>Storage: store_entity + create_cluster
+        Engine->>Engine: _release_singleton_lock(entity_type)
     end
     Engine-->>Service: ResolutionResult(candidates)
     Service->>Redis: RPUSH ere_responses (JSON)
@@ -82,20 +112,6 @@ sequenceDiagram
 ```
 
 > For the full set of diagrams (error handling, CLI interactions, storage operations, messaging layer), see [docs/sequence-diagrams.md](docs/sequence-diagrams.md).
-
-```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│                             ERE Service                                      │
-├──────────┬──────────────┬──────────────┬─────────────────┬───────────────────┤
-│  Config  │   Messaging  │    Engine    │     Storage     │  Traffic Logger   │
-│  (YAML)  │   (Broker)   │ (Resolution) │  (Persistence)  │ (Console/Debug)   │
-├──────────┼──────────────┼──────────────┼─────────────────┼───────────────────┤
-│ere_config│ • InMemory   │ • Cosine     │ • InMemory      │ • Colour-coded    │
-│  .yaml   │ • Redis      │ • Jaccard    │ • MongoDB 8.x   │ • Payload dump    │
-│          │              │ • Levenshtein│ • PostgreSQL +  │ • Timing info     │
-│          │              │              │   pgvector      │                   │
-└──────────┴──────────────┴──────────────┴─────────────────┴───────────────────┘
-```
 
 ## Documentation
 
@@ -114,18 +130,21 @@ Detailed documentation is available in the [`docs/`](docs/) folder:
 |--------|---------|
 | `ere/config.py` | YAML configuration loading and validation via Pydantic |
 | `ere/models.py` | Pydantic data models implementing the ERS–ERE message contract |
-| `ere/engine.py` | Core resolution/clustering logic with pluggable similarity algorithms |
-| `ere/messaging.py` | Transport layer (InMemory for testing, Redis for production) |
+| `ere/engine.py` | Core resolution/clustering logic with pluggable similarity, singleton locks, and quality enhancements |
+| `ere/messaging.py` | Transport layer (InMemory for testing, Redis with connection pool for production) |
 | `ere/storage.py` | Storage interface, in-memory backend, and factory |
-| `ere/storage_mongodb.py` | MongoDB persistent storage backend with vector search |
+| `ere/storage_mongodb.py` | MongoDB persistent storage backend with `$vectorSearch` and blocking key queries |
 | `ere/storage_postgres.py` | PostgreSQL + pgvector persistent storage backend |
-| `ere/property_extraction.py` | Weighted property extraction pipeline for RDF/TTL content |
-| `ere/preprocessing.py` | Text normalization filters (uppercase, strip suffixes, etc.) |
-| `ere/rdf_parser.py` | RDF/Turtle parser for extracting properties via XPath selectors |
-| `ere/embedder.py` | HuggingFace sentence-transformers embedding generation |
+| `ere/property_extraction.py` | Weighted property extraction pipeline with batch embedding |
+| `ere/preprocessing.py` | Text normalization filters (uppercase, strip suffixes, strip_telephone_chars, etc.) |
+| `ere/rdf_parser.py` | RDF/Turtle parser with graph caching and multi-hop property path extraction |
+| `ere/embedder.py` | HuggingFace sentence-transformers with two-tier cache (memory + filesystem) |
+| `ere/blocking.py` | Blocking key computation for search space reduction (Q4) |
+| `ere/similarity_utils.py` | Shared NumPy-based cosine similarity |
+| `ere/health.py` | HTTP liveness/readiness probe server for container orchestration |
 | `ere/service.py` | Top-level orchestration: validation, resolution, response publishing |
 | `ere/traffic.py` | Structured, colour-coded traffic logging for all incoming/outgoing messages |
-| `ere/main.py` | Entry point: consumer loop with startup banner and graceful shutdown |
+| `ere/main.py` | Entry point: consumer loop with concurrent workers and graceful shutdown |
 
 ## Requirements
 
@@ -134,7 +153,7 @@ Detailed documentation is available in the [`docs/`](docs/) folder:
 - Make (for convenience targets)
 - Docker & Docker Compose (for containerized deployment)
 - Redis (optional — for messaging backend)
-- MongoDB 8.x or FerretDB (optional — for MongoDB storage backend)
+- MongoDB 8.2 with mongot (optional — for MongoDB storage backend with vector search)
 - PostgreSQL 15+ with pgvector (optional — for vector similarity storage)
 
 ## Quick Start
@@ -207,6 +226,45 @@ The stack will:
 3. Start the mongot sidecar (connects to mongod, syncs data for vector search)
 4. Start the ERE service and Mongo Express GUI
 
+## Concurrency
+
+The ERE supports configurable concurrent request processing via a thread pool:
+
+```yaml
+limits:
+  workers: 4  # 1 = sequential, 2-32 = thread pool
+```
+
+When `workers > 1`, the service dispatches incoming requests to a `ThreadPoolExecutor`. Concurrency-safe operations include:
+
+- **Per-entity-type singleton lock** — Serializes new cluster creation within an entity type to prevent duplicate singletons when multiple workers process similar entities simultaneously.
+- **Dedup check before lock** — Brute-force similarity scan catches clusters created by other workers not yet in the vector search index.
+- **Post-lock verification** — After acquiring the singleton lock, re-checks for matching clusters created by other workers during the wait.
+- **Redis connection pool** — The `RedisBroker` uses a `ConnectionPool` (20 connections) so worker threads can publish responses concurrently without contention.
+- **Thread-safe storage** — `InMemoryStorage` uses `threading.Lock` for all mutations.
+
+## Quality Enhancements
+
+The engine implements several quality improvements beyond basic cosine similarity:
+
+| Enhancement | Config Parameter | Description |
+|-------------|-----------------|-------------|
+| **Q1: Identifier Boost** | `identifier_exact_match_boost` | When incoming entity's `legal_identifier` exactly matches a cluster representative's, the similarity score is boosted (default: +0.15) |
+| **Q4: Blocking Keys** | `blocking_enabled` | Pre-filter clusters by blocking keys (country + name prefix, identifier prefix) to reduce comparison space. Disable for small datasets. |
+| **Q6: Mismatch Penalty** | `identifier_mismatch_penalty` | When both entities have `legal_identifier` but they differ, similarity score is penalized (default: -0.20) |
+| **Q7: Representative Update** | `representative_update_threshold` | When a new entity matches a cluster at ≥ threshold AND has more extracted properties, it replaces the representative. All existing member scores are re-computed against the new representative embedding. |
+
+## Health Check
+
+The service exposes HTTP health check endpoints on port 8081:
+
+| Endpoint | Description |
+|----------|-------------|
+| `GET /health/live` | Returns 200 if the process is alive |
+| `GET /health/ready` | Returns 200 if all components are initialized and the consumer loop is running |
+
+These are suitable for Kubernetes `livenessProbe` and `readinessProbe` configuration.
+
 ## Docker Deployment
 
 ### Profiles
@@ -276,37 +334,7 @@ ERE_REDIS_HOST=ersys-redis docker compose up -d ere
 | Mongo Express | 8081 | `MONGO_EXPRESS_PORT` |
 | PostgreSQL | 5432 | `POSTGRES_PORT` |
 | pgAdmin | 5050 | `PGADMIN_PORT` |
-
-### Redis Insight
-
-When running with the `redis-insight` or `full` profile, Redis Insight is available at `http://localhost:5540`. On first access, add a connection to:
-- Host: `redis` (Docker network) or `localhost` (if accessing from host)
-- Port: `6379`
-
-This lets you inspect the request/response queues (`ere_requests`, `ere_responses`) in real time.
-
-### Mongo Express
-
-When running with the `mongodb` or `full` profile, Mongo Express is available at `http://localhost:8081`. Default credentials:
-- Username: `admin` (override with `MONGO_EXPRESS_USER`)
-- Password: `admin` (override with `MONGO_EXPRESS_PASSWORD`)
-
-This lets you browse the `ere_prototype` database, inspect entity and cluster documents, and run ad-hoc queries during development.
-
-### pgAdmin
-
-When running with the `postgres` or `full` profile, pgAdmin is available at `http://localhost:5050`. Default credentials:
-- Email: `admin@ere.local` (override with `PGADMIN_EMAIL`)
-- Password: `admin` (override with `PGADMIN_PASSWORD`)
-
-On first access, add a server connection:
-- Host: `postgres` (Docker service name)
-- Port: `5432`
-- Database: `ere_prototype`
-- Username: `ere`
-- Password: `ere_dev_password`
-
-This lets you browse ERE tables (`entities`, `clusters`), inspect pgvector embeddings, and run SQL queries.
+| ERE Health | 8081 | — |
 
 ### Volumes
 
@@ -353,17 +381,17 @@ Install the driver: `poetry install --extras mongodb`
 
 Docker: `docker compose --profile mongodb up -d`
 
-**Setup:** Requires a one-time secret generation step — see [MongoDB with Vector Search](#mongodb-with-vector-search-first-time-setup) above.
-
 **Architecture:** The MongoDB profile runs 4 containers:
 - `ere-mongodb` — MongoDB 8.2 as a single-node replica set with keyfile auth
 - `ere-mongodb-init` — One-shot container that initializes the replica set and creates users
 - `ere-mongot` — The vector search sidecar (syncs data via change streams, serves `$vectorSearch`)
 - `ere-mongo-express` — Web GUI for inspecting documents
 
-**Vector Search:** When mongot is available, the storage layer creates vector search indexes on the `entities` and `clusters` collections automatically. The engine uses `$vectorSearch` for similarity queries instead of loading all embeddings into memory.
+**Vector Search:** When mongot is available, the storage layer creates vector search indexes on the `entities` and `clusters` collections automatically. The engine uses `$vectorSearch` for similarity queries instead of loading all embeddings into memory. Includes an automatic fallback to in-memory cosine scan when `$vectorSearch` is unavailable.
 
-**Licensing note:** MongoDB 8.x is licensed under the [Server Side Public License (SSPL)](https://www.mongodb.com/licensing/server-side-public-license), which is NOT an OSI-approved open-source license. The SSPL imposes restrictions on offering MongoDB as a managed service. If SSPL compliance is a concern for your deployment, see the FerretDB alternative below.
+**Blocking Keys:** The MongoDB backend has a dedicated `blocking_keys` index and uses `$in` queries for efficient blocking key pre-filtering (Q4).
+
+**Licensing note:** MongoDB 8.x is licensed under the [Server Side Public License (SSPL)](https://www.mongodb.com/licensing/server-side-public-license), which is NOT an OSI-approved open-source license. See the FerretDB alternative below if SSPL compliance is a concern.
 
 ### PostgreSQL + pgvector
 
@@ -378,18 +406,12 @@ storage:
     database: "ere_prototype"
     user: "ere"
     password: "ere_dev_password"
-    vector_dimension: 384  # Must match your embedding model
+    vector_dimension: 384
 ```
 
 Install the driver: `poetry install --extras postgres`
 
 Docker: `docker compose --profile postgres up -d`
-
-The `PostgresStorage` class provides additional methods beyond the base interface:
-- `store_cluster_embedding(cluster_id, embedding)` — Store a vector embedding for a cluster
-- `find_similar_clusters(embedding, entity_type, limit, exclude_ids)` — pgvector-based ANN search
-
-These are intended for production ERE implementations that generate embeddings from entity content using models like sentence-transformers.
 
 ### Roadmap: FerretDB
 
@@ -409,48 +431,58 @@ service:
   supported_entity_types: [...]   # Entity types this ERE handles
 
 clustering:
-  similarity_threshold: 0.80      # Min similarity to join existing cluster
-  confidence_threshold: 0.5       # Min confidence to include in candidates
+  similarity_threshold: 0.75      # Min similarity to join existing cluster
+  confidence_threshold: 0.50      # Min confidence to include in candidates
   max_candidates: 5               # Max candidates per response
   similarity_algorithm: "cosine"  # cosine | jaccard | levenshtein
+  # Quality enhancements
+  identifier_exact_match_boost: 0.30   # Q1: boost on identifier match
+  identifier_mismatch_penalty: 0.02    # Q6: penalty on identifier mismatch
+  representative_update_threshold: 0.90 # Q7: threshold for representative swap
+  blocking_enabled: false               # Q4: blocking key pre-filter
 
 messaging:
   backend: "redis"                # in_memory | redis
   redis:
-    host: "localhost"             # Redis host (use "ersys-redis" in Docker)
+    host: "localhost"
     port: 6379
+    password: "changeme"
     request_channel: "ere_requests"
     response_channel: "ere_responses"
+  poll_timeout: 5
 
 storage:
-  backend: "in_memory"            # in_memory | mongodb | postgres
+  backend: "mongodb"              # in_memory | mongodb | postgres
   mongodb:
-    uri: "mongodb://ere:ere_dev_password@mongodb:27017/ere_prototype?authSource=admin&directConnection=true"
+    uri: "mongodb://localhost:27017"
     database: "ere_prototype"
-  postgres:
-    host: "localhost"
-    vector_dimension: 384         # Must match embedding model output
 
 embedding:
-  enabled: true                   # Enable HuggingFace embeddings
+  enabled: true
   model_name: "sentence-transformers/all-MiniLM-L6-v2"
+  batch_size: 32
+
+limits:
+  max_content_size: 1048576       # 1 MB
+  processing_timeout: 25          # seconds
+  workers: 4                      # concurrent worker threads
 
 property_extraction:              # Per-entity-type property extraction
-  "ORGANIZATION":
+  ORGANIZATION:
     - name: "legal_name"
       xpath: "org:Organization/epo:hasLegalName"
-      weight: 5.0                 # Highest weight — most discriminative
+      weight: 4.0
       filter: ["trim", "uppercase", "strip_company_suffixes", "strip_dots"]
     - name: "legal_identifier"
-      xpath: "org:Organization/epo:hasLegalIdentifier"
-      weight: 1.0                 # Low weight — structured IDs mislead embeddings
+      xpath: "org:Organization/epo:hasLegalIdentifier/skos:notation"
+      weight: 2.0
       filter: ["uppercase", "alphanumeric"]
     # ... additional properties (email, telephone, address, etc.)
 
 logging:
-  level: "INFO"                   # DEBUG | INFO | WARNING | ERROR
-  traffic_log_payloads: true      # Log full JSON payloads
-  traffic_log_max_content_length: 500  # Truncate entity content in logs
+  level: "INFO"
+  traffic_log_payloads: true
+  traffic_log_max_content_length: 500
 ```
 
 Two config files are provided:
@@ -469,7 +501,7 @@ When used as a testing platform for the ERS, the ERE provides structured, colour
 ────────────────────────────────────────────────────────────────────────
   type:           EntityMentionResolutionRequest
   ere_request_id: 324fs3r345vx:01
-  entity_triad:   TEDSWS / 324fs3r345vx / http://www.w3.org/ns/org#Organization
+  entity_triad:   TEDSWS / 324fs3r345vx / ORGANIZATION
   content_type:   text/turtle
   content_size:   142 chars
   content:
@@ -485,39 +517,12 @@ When used as a testing platform for the ERS, the ERE provides structured, colour
 ────────────────────────────────────────────────────────────────────────
   type:           EntityMentionResolutionResponse
   ere_request_id: 324fs3r345vx:01
-  entity_triad:   TEDSWS / 324fs3r345vx / http://www.w3.org/ns/org#Organization
+  entity_triad:   TEDSWS / 324fs3r345vx / ORGANIZATION
   candidates:     2 cluster(s)
     ★ 324fs3r345vx-aa32wa                  conf=0.910  sim=0.880
     · 324fs3r345vx-bb45we                  conf=0.650  sim=0.620
 ────────────────────────────────────────────────────────────────────────
 ```
-
-### Error Responses
-
-```
-────────────────────────────────────────────────────────────────────────
-◀ ERROR RESPONSE  [bad-req-001]  (1.2ms)
-────────────────────────────────────────────────────────────────────────
-  type:           EREErrorResponse
-  ere_request_id: bad-req-001
-  error_type:     ere.exceptions.UnsupportedEntityTypeError
-  error_title:    Unsupported entity type
-  error_detail:   Entity type 'http://example.org/Unknown' is not supported.
-────────────────────────────────────────────────────────────────────────
-```
-
-### Configuration
-
-Control traffic logging verbosity in `ere_config.yaml`:
-
-```yaml
-logging:
-  level: "DEBUG"                    # Set to DEBUG for full JSON payload dumps
-  traffic_log_payloads: true        # Enable/disable content preview
-  traffic_log_max_content_length: 500  # Truncate long entity content
-```
-
-Set `level: "DEBUG"` to also see the full JSON serialization of every message.
 
 ## Testing
 
@@ -526,17 +531,6 @@ Tests are organized into:
 - **Unit tests** (`tests/test_*.py`) — Test individual modules in isolation
 - **BDD feature tests** (`tests/features/*.feature` + `tests/step_defs/`) — Test contract compliance
 - **Docker deployment tests** (`tests/features/docker_deployment.feature`) — End-to-end Docker smoke tests
-
-### BDD Features
-
-| Feature | What it tests |
-|---------|---------------|
-| `resolution.feature` | Core resolution: new entities, cluster joining, ranking |
-| `idempotency.feature` | Repeated requests produce stable identical results |
-| `error_handling.feature` | Proper EREErrorResponse for invalid requests |
-| `advisory_constraints.feature` | Proposed/excluded cluster ID handling |
-| `message_contract.feature` | Response schema compliance with ERS–ERE contract |
-| `docker_deployment.feature` | Docker image build, container startup, Redis E2E, graceful shutdown |
 
 ### Running Tests
 
@@ -547,22 +541,6 @@ make test-unit     # Unit tests only
 make test-docker   # Docker deployment tests (builds image, starts stack)
 make test-all      # ALL tests including Docker
 make coverage      # Tests with coverage report (excludes Docker)
-```
-
-### Docker Deployment Tests
-
-The `docker_deployment.feature` tests verify the full deployment pipeline:
-
-1. **Image builds** — The Dockerfile produces a working image
-2. **Container starts** — The ERE service starts and shows the banner
-3. **Redis E2E** — A request published to Redis produces a response
-4. **Error handling** — Invalid requests via Redis produce proper error responses
-5. **Graceful shutdown** — SIGTERM causes clean exit with log message
-
-These tests require Docker and Docker Compose. They use an isolated project name (`ere-test`) and a non-standard Redis port (6399) to avoid conflicts with running services. Run them with:
-
-```bash
-make test-docker
 ```
 
 ## Contract Compliance
@@ -614,13 +592,14 @@ This template implements the following contract guarantees:
 
 To build a production ERE from this template:
 
-1. **Tune property extraction weights** — Adjust weights in the `property_extraction` config section based on your domain. Properties like `legal_name` should have high weight (most discriminative), while structured identifiers should have low weight (mislead embedding models).
-2. **Tune similarity thresholds** — Adjust `similarity_threshold` (currently 0.80) based on evaluation results. Higher values reduce false positives but increase singletons that need manual curation.
-3. **Choose a storage backend** — MongoDB with mongot for vector search at scale (100K+ entities), or PostgreSQL + pgvector as an alternative. Both are fully implemented.
-4. **Add entity type handlers** — Extend the property extraction configuration to handle different entity types (e.g., PERSON, PROCEDURE) with specialized XPath selectors and filter chains.
-5. **Consider a better embedding model** — The default `all-MiniLM-L6-v2` (384 dimensions) is lightweight but limited for very short texts and abbreviations. Larger models like `all-mpnet-base-v2` (768d) may improve quality at the cost of speed.
-6. **Add exact-match signals** — For fields like `legal_identifier`, consider adding an exact-match booster alongside the embedding similarity to better detect true duplicates.
-7. **Customize Docker** — Adjust resource limits, add health checks, or integrate with your orchestration platform (Kubernetes, ECS, etc.).
+1. **Tune property extraction weights** — Adjust weights in the `property_extraction` config section based on your domain. Properties like `legal_name` should have high weight (most discriminative), while structured identifiers should have lower weight.
+2. **Tune similarity thresholds** — Adjust `similarity_threshold` based on evaluation results. Higher values reduce false positives but increase singletons.
+3. **Enable blocking** — Set `blocking_enabled: true` for datasets with 10K+ clusters to reduce comparison space.
+4. **Choose a storage backend** — MongoDB with mongot for vector search at scale, or PostgreSQL + pgvector as an alternative.
+5. **Add entity type handlers** — Extend the property extraction configuration to handle different entity types (e.g., PERSON, PROCEDURE) with specialized XPath selectors and filter chains.
+6. **Scale workers** — Increase `limits.workers` for higher throughput. Use 2–4 for CPU-bound embedding workloads, up to 8 for I/O-bound scenarios.
+7. **Consider a better embedding model** — The default `all-MiniLM-L6-v2` (384 dimensions) is lightweight but limited for very short texts. Larger models like `all-mpnet-base-v2` (768d) may improve quality at the cost of speed.
+8. **Customize Docker** — Adjust resource limits, configure the health check endpoint for your orchestrator, or integrate with Kubernetes.
 
 ## License
 
