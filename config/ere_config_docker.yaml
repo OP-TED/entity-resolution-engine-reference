@@ -48,7 +48,7 @@ messaging:
 # ─── Clustering / Resolution ────────────────────────────────────────────────
 clustering:
   # Minimum similarity score to assign an entity to an existing cluster.
-  similarity_threshold: 0.75
+  similarity_threshold: 0.85
   # Minimum confidence to include a cluster in the candidate list.
   confidence_threshold: 0.50
   # Maximum number of candidate clusters returned per response.

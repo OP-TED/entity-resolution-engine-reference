@@ -55,7 +55,7 @@ clustering:
   # Entities below this threshold create a new singleton cluster.
   # Higher = stricter matching (fewer false positives, more singletons).
   # Lower = looser matching (more merges, risk of false positives).
-  similarity_threshold: 0.75
+  similarity_threshold: 0.85
   # Confidence threshold for including a cluster in the candidate list.
   # Clusters scoring below this are excluded from the response entirely.
   confidence_threshold: 0.50
@@ -107,7 +107,6 @@ storage:
     # Must match the output dimension of your embedding model.
     # Common values: 384 (MiniLM), 768 (BERT), 1536 (OpenAI ada-002).
     vector_dimension: 384
-    db_schema: "public"
 
 # ─── Embedding ──────────────────────────────────────────────────────────────
 # Controls text embedding generation using Hugging Face sentence-transformers.
