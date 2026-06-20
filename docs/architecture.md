@@ -72,6 +72,8 @@ graph TB
 | **Traffic** | `traffic.py` | Coloured console logging of message payloads |
 | **Models** | `models.py` | Pydantic models for the ERS–ERE message contract |
 | **Main** | `main.py` | CLI args, component wiring, consumer loop, signal handling |
+| **Blocking** | `blocking.py` | Deterministic blocking key computation for search space reduction |
+| **Health** | `health.py` | HTTP liveness/readiness probe server (daemon thread) |
 
 ### Dependency Flow
 
@@ -85,8 +87,10 @@ main.py
   │     └── For each entity type with property config:
   │           PropertyExtractionPipeline(properties, embedder, RDFParser())
   ├── ResolutionEngine(config.clustering, storage, embedder, pipelines)
-  └── EREService(config, engine, broker, storage)
-        └── consumer loop: broker.consume_request() → service.process_request()
+  ├── EREService(config, engine, broker, storage)
+  ├── start_health_server() → HTTP on port 8081
+  └── consumer loop: broker.consume_request() → service.process_request()
+        └── workers > 1: dispatch to ThreadPoolExecutor
 ```
 
 ---

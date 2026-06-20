@@ -85,15 +85,16 @@ service:
   name: ere-prototype
   version: "0.1.0"
   supported_entity_types:
-    - "http://www.w3.org/ns/org#Organization"
+    - "ORGANIZATION"
+    - "PERSON"
 
 messaging:
   backend: redis          # "in_memory" or "redis"
   redis:
     host: localhost
     port: 6379
-    request_channel: "ere:requests"
-    response_channel: "ere:responses"
+    request_channel: "ere_requests"
+    response_channel: "ere_responses"
 
 storage:
   backend: in_memory      # "in_memory", "mongodb", or "postgres"
@@ -103,10 +104,18 @@ clustering:
   similarity_threshold: 0.75
   confidence_threshold: 0.5
   max_candidates: 5
+  # Quality enhancements
+  identifier_exact_match_boost: 0.30
+  identifier_mismatch_penalty: 0.02
+  representative_update_threshold: 0.90
+  blocking_enabled: false
 
 embedding:
-  enabled: false
+  enabled: true
   model_name: "sentence-transformers/all-MiniLM-L6-v2"
+
+limits:
+  workers: 4              # Concurrent worker threads (1 = sequential)
 
 logging:
   level: INFO
@@ -132,12 +141,12 @@ logging:
 redis:
   host: localhost
   port: 6379
-  request_channel: "ere:requests"
-  response_channel: "ere:responses"
+  request_channel: "ere_requests"
+  response_channel: "ere_responses"
 
 defaults:
   source_id: "ere-client"
-  entity_type: "http://www.w3.org/ns/org#Organization"
+  entity_type: "ORGANIZATION"
   content_type: "text/turtle"
 
 response:
@@ -162,11 +171,10 @@ No configuration needed. Data is lost on restart. Best for:
 storage:
   backend: mongodb
   mongodb:
-    uri: "mongodb://localhost:27017"
+    uri: "mongodb://ere:ere_dev_password@mongodb:27017/ere_prototype?authSource=admin&directConnection=true"
     database: "ere_prototype"
     entities_collection: "entities"
     clusters_collection: "clusters"
-    vector_dimension: 384
 ```
 
 Requirements:
@@ -488,8 +496,10 @@ property_extraction:
 |-------|------|-------------|-------------|
 | `name` | string | Non-empty, max 128 chars, unique within entity type | Human-readable property identifier |
 | `xpath` | string | Non-empty, max 512 chars | XPath selector to locate the property in RDF |
-| `weight` | float | 0.0 < weight ≤ 10.0 | Importance multiplier for the composite vector |
-| `filter` | string | One of: `uppercase`, `lowercase`, `trim`, `remove_special_characters` | Preprocessing transformation |
+| `weight` | float | 0.0 ≤ weight ≤ 10.0 | Importance multiplier for the composite vector (0 = extract-only, no embedding) |
+| `filter` | string or list | One or more of the supported filters | Preprocessing transformation(s) applied in sequence |
+
+Supported filters: `uppercase`, `lowercase`, `trim`, `remove_special_characters`, `strip_company_suffixes`, `strip_telephone_chars`, `numeric`, `strip_dots`, `strip_spaces`, `alphanumeric`, `last_part_of_url`
 
 ---
 
@@ -627,9 +637,11 @@ Applies a three-step normalization process:
 
 #### Filter Behaviour Notes
 
-- Filters are **idempotent**: applying any filter twice produces the same result as applying it once.
+- Filters are applied **in sequence** as specified in the `filter` list.
 - If the value is **empty after filtering**, that property is excluded from the composite vector computation entirely.
 - Filters operate on the already-concatenated multi-value string (after join with space).
+- The `last_part_of_url` filter is a **stop filter**: if it transforms the value (detects a URL), subsequent filters in the chain are skipped.
+- Properties with `weight: 0.0` are extracted for the `parsed_representation` JSON but are not embedded or included in the composite vector.
 
 ---
 

@@ -109,6 +109,20 @@ storage:
     vector_dimension: 384
     db_schema: "public"
 
+# ─── Embedding ──────────────────────────────────────────────────────────────
+# Controls text embedding generation using Hugging Face sentence-transformers.
+embedding:
+  # Enable embeddings for semantic similarity. Requires sentence-transformers.
+  enabled: true
+  # Hugging Face model name. all-MiniLM-L6-v2 produces 384-dim vectors.
+  model_name: "sentence-transformers/all-MiniLM-L6-v2"
+  # Directory for persistent embedding cache (avoids recomputation).
+  cache_dir: ".cache/embeddings"
+  # Normalize vectors to unit length (required for cosine similarity).
+  normalize_embeddings: true
+  # Batch size for encoding multiple texts in a single model call.
+  batch_size: 32
+
 # ─── Logging ────────────────────────────────────────────────────────────────
 # Controls log output verbosity and traffic visibility.
 logging:
@@ -138,7 +152,11 @@ limits:
   max_content_size: 1048576  # 1 MB
   # Request processing timeout in seconds.
   # If resolution takes longer than this, the request may be abandoned.
-  processing_timeout: 30
+  processing_timeout: 25
+  # Number of concurrent worker threads for request processing.
+  # Set to 1 for sequential (default), higher for parallel throughput.
+  # Recommended: 2-4 for CPU-bound embedding, up to 8 if I/O-bound.
+  workers: 4
 
 # ─── Property Extraction ────────────────────────────────────────────────────
 # Defines how to extract structured properties from RDF/TTL entity content.
@@ -154,15 +172,25 @@ limits:
 #             Full URIs in angle brackets also supported: "<http://...>/<http://...>"
 #             Supported prefixes: org, foaf, skos, rdfs, rdf, dc, dct, schema,
 #                                 vcard, owl, xsd
-#   - weight: Numeric weight (0 < weight <= 10) controlling importance in the
+#   - weight: Numeric weight (0 <= weight <= 10) controlling importance in the
 #             final composite vector. Higher weight = more influence.
-#   - filter: Text preprocessing filter applied before embedding.
+#             A weight of 0 means the property is extracted for blocking/matching
+#             purposes but does NOT contribute to the composite embedding vector.
+#   - filter: Text preprocessing filter(s) applied before embedding.
+#             Can be a single string or a list of filters applied in sequence.
 #             Options:
 #               "uppercase" — convert all characters to uppercase
 #               "lowercase" — convert all characters to lowercase
 #               "trim" — remove leading/trailing whitespace
 #               "remove_special_characters" — NFKD normalize to ASCII, keep
 #                                             only alphanumeric and whitespace
+#               "strip_company_suffixes" — remove legal form suffixes (Ltd, GmbH, etc.)
+#               "strip_telephone_chars" — normalize phone numbers (+, digits only)
+#               "numeric" — keep only digit characters
+#               "strip_dots" — remove all period characters
+#               "strip_spaces" — remove all whitespace characters
+#               "alphanumeric" — keep only [a-zA-Z0-9]
+#               "last_part_of_url" — extract text after last '/' (stop filter)
 #
 # Behaviour notes:
 # - Multi-value properties are sorted lexicographically and joined with a space.
@@ -180,7 +208,7 @@ property_extraction:
       weight: 4.0
       filter: ["trim", "uppercase", "strip_company_suffixes", "strip_dots"]
     - name: "legal_identifier"
-      xpath: "org:Organization/epo:hasLegalIdentifier"
+      xpath: "org:Organization/epo:hasLegalIdentifier/skos:notation"
       weight: 2.0
       filter: ["uppercase", "alphanumeric"]
     - name: "email"
@@ -212,13 +240,4 @@ property_extraction:
       weight: 0.0
       filter: ["uppercase", "remove_special_characters", "strip_dots"]
 
-# ─── Operational Limits ─────────────────────────────────────────────────────
-limits:
-  # Maximum entity content size in bytes. Larger payloads are rejected.
-  max_content_size: 1048576  # 1 MB
-  # Processing timeout in seconds (per request).
-  processing_timeout: 25
-  # Number of concurrent worker threads for request processing.
-  # Set to 1 for sequential (default), higher for parallel throughput.
-  # Recommended: 2-4 for CPU-bound embedding, up to 8 if I/O-bound.
-  workers: 4
+

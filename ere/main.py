@@ -40,6 +40,7 @@ import argparse
 import logging
 import os
 import signal
+import time
 from pathlib import Path
 
 from ere.config import load_config
@@ -254,7 +255,6 @@ def main() -> None:
                     request = broker.consume_request()
                 except Exception as e:
                     logger.warning("Consumer error (will retry in 2s): %s", e)
-                    import time
                     time.sleep(2)
                     continue
                 if request is not None:
@@ -276,7 +276,6 @@ def main() -> None:
                     request = broker.consume_request()
                 except Exception as e:
                     logger.warning("Consumer error (will retry in 2s): %s", e)
-                    import time
                     time.sleep(2)
                     continue
                 if request is not None:

@@ -45,6 +45,7 @@ Design Principles:
 """
 
 import hashlib
+import json
 import logging
 import threading
 from abc import ABC, abstractmethod
@@ -441,7 +442,6 @@ class ResolutionEngine:
 
         # Q1/Q6: Apply identifier-based score adjustments
         if scored_clusters and parsed_representation:
-            import json
             try:
                 entity_properties = json.loads(parsed_representation)
             except (json.JSONDecodeError, TypeError):
@@ -489,7 +489,6 @@ class ResolutionEngine:
 
             # Q7: Consider updating representative if new entity is more complete
             if parsed_representation:
-                import json
                 try:
                     entity_props = json.loads(parsed_representation)
                 except (json.JSONDecodeError, TypeError):
@@ -513,7 +512,6 @@ class ResolutionEngine:
             # Use a distributed lock to prevent concurrent workers from creating
             # duplicate singletons for identical entities. Only one worker at a
             # time can create a new cluster for this entity_type.
-            import time as _time
 
             # Final dedup check: brute-force scan to catch clusters created by
             # other workers that aren't yet in the vector search index.
@@ -853,7 +851,6 @@ class ResolutionEngine:
                     cluster.entity_type,
                 )
                 if rep_entity and rep_entity.parsed_representation:
-                    import json
                     try:
                         rep_props = json.loads(rep_entity.parsed_representation)
                         rep_id = rep_props.get("legal_identifier", "").strip()
@@ -910,7 +907,6 @@ class ResolutionEngine:
         
         rep_prop_count = 0
         if rep_entity.parsed_representation:
-            import json
             try:
                 rep_props = json.loads(rep_entity.parsed_representation)
                 rep_prop_count = sum(1 for v in rep_props.values() if v)

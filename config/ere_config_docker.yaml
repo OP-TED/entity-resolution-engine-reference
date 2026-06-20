@@ -104,7 +104,7 @@ property_extraction:
       weight: 4.0
       filter: ["trim", "uppercase", "strip_company_suffixes", "strip_dots"]
     - name: "legal_identifier"
-      xpath: "org:Organization/epo:hasLegalIdentifier"
+      xpath: "org:Organization/epo:hasLegalIdentifier/skos:notation"
       weight: 2.0
       filter: ["uppercase", "alphanumeric"]
     - name: "email"
