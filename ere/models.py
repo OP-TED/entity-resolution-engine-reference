@@ -195,3 +195,34 @@ class EREErrorResponse(EREMessage):
     error_trace: Optional[str] = Field(
         default=None, description="Stack trace (debugging only, not for production)"
     )
+
+
+# ─── Rebuild Messages ────────────────────────────────────────────────────────
+
+
+class FullRebuildRequest(EREMessage):
+    """
+    Request to clear all stored data and rebuild from scratch.
+
+    When the ERS sends this message, the ERE must clear all clusters and
+    entity mentions from storage and acknowledge with a FullRebuildResponse.
+    The exact semantics are implementation-dependent but the system must
+    acknowledge receipt.
+    """
+
+    type: Literal["FullRebuildRequest"] = "FullRebuildRequest"
+
+
+class FullRebuildResponse(EREMessage):
+    """
+    Acknowledgment response for a FullRebuildRequest.
+
+    Confirms that the ERE has received the rebuild request and cleared
+    its internal state. The status field indicates the outcome.
+    """
+
+    type: Literal["FullRebuildResponse"] = "FullRebuildResponse"
+    status: str = Field(
+        default="acknowledged",
+        description="Outcome status of the rebuild operation",
+    )

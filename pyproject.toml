@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# ERE Prototype — Project Configuration
+# ERE Prototype Template — Project Configuration
 # ─────────────────────────────────────────────────────────────────────────────
 # This file defines the Python project metadata, dependencies, build system,
 # and tool configurations for the ERE prototype template.
@@ -11,7 +11,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 
 [project]
-name = "ere-prototype"
+name = "ere-prototype-template"
 version = "1.0.0"
 description = """
   A modular, configurable Entity Resolution Engine (ERE) prototype template.
@@ -20,7 +20,7 @@ description = """
   providing a working skeleton for building conformant ERE implementations.
 """
 authors = [
-    {name = "ERE Developer", email = "dev@example.com"}
+    {name = "ERE Developer", email = "ere@ted.europa.eu"}
 ]
 readme = "README.md"
 license = "EUPL-1.2"
@@ -102,5 +102,9 @@ markers = [
     "unit: Unit tests (fast, no external dependencies)",
     "integration: Integration tests (may require external services)",
     "bdd: BDD feature tests (Gherkin scenarios)",
-    "docker: Docker deployment tests (require Docker and Docker Compose)",
+]
+# Suppress warnings from third-party packages that haven't adapted to Python 3.14 yet.
+filterwarnings = [
+    "ignore:'maxsplit' is passed as positional argument:DeprecationWarning",
+    "ignore:usefixtures\\(\\).*without arguments has no effect:pytest.PytestWarning",
 ]

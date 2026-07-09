@@ -69,15 +69,15 @@ lint-fix: ## Auto-fix linting issues with ruff
 # ─── Testing ─────────────────────────────────────────────────────────────────────
 
 .PHONY: test
-test: ## Run all tests (excludes Docker tests)
+test: ## Run all tests
 	$(call log_progress,Running all tests...)
-	@poetry run pytest -v -m "not docker"
+	@poetry run pytest -v
 	$(call log_done,All tests passed.)
 
 .PHONY: test-bdd
-test-bdd: ## Run BDD feature tests only (excludes Docker)
+test-bdd: ## Run BDD feature tests only
 	$(call log_progress,Running BDD tests...)
-	@poetry run pytest -v -m "bdd and not docker"
+	@poetry run pytest -v -m "bdd"
 	$(call log_done,BDD tests passed.)
 
 .PHONY: test-unit
@@ -86,22 +86,10 @@ test-unit: ## Run unit tests only
 	@poetry run pytest -v -m unit
 	$(call log_done,Unit tests passed.)
 
-.PHONY: test-docker
-test-docker: docker-build ## Run Docker deployment BDD tests (requires Docker)
-	$(call log_progress,Running Docker deployment tests...)
-	@poetry run pytest -v -m docker
-	$(call log_done,Docker tests passed.)
-
-.PHONY: test-all
-test-all: ## Run ALL tests including Docker deployment tests
-	$(call log_progress,Running all tests including Docker...)
-	@poetry run pytest -v
-	$(call log_done,All tests passed.)
-
 .PHONY: coverage
-coverage: ## Run tests with coverage report (excludes Docker)
+coverage: ## Run tests with coverage report
 	$(call log_progress,Running tests with coverage...)
-	@poetry run coverage run -m pytest -m "not docker"
+	@poetry run coverage run -m pytest
 	@poetry run coverage report --show-missing
 	@poetry run coverage html
 	$(call log_done,Coverage report generated in htmlcov/.)

@@ -37,6 +37,7 @@ from ere.storage import InMemoryStorage
 pytestmark = pytest.mark.bdd
 
 ORG_TYPE = "http://www.w3.org/ns/org#Organization"
+ORG_TYPE_NORMALIZED = "ORGANIZATION"  # Short name after service-layer normalization
 PERSON_TYPE = "http://xmlns.com/foaf/0.1/Person"
 
 
@@ -215,11 +216,15 @@ def pe_context():
             self.broker = InMemoryBroker()
             self.embedder = create_embedder(self.config.embedding)
 
-            # Build pipeline registry
+            # Build pipeline registry — normalize keys to short names,
+            # matching what main.py does via EntityTypeRegistry.normalize()
             parser = RDFParser()
             self.pipelines = {}
+            from ere.entity_types import EntityTypeRegistry
+            _registry = EntityTypeRegistry(self.config.service.supported_entity_types)
             for et, props in self.config.property_extraction.entity_types.items():
-                self.pipelines[et] = PropertyExtractionPipeline(props, self.embedder, parser)
+                normalized_key = _registry.normalize(et) if _registry.is_supported(et) else et
+                self.pipelines[normalized_key] = PropertyExtractionPipeline(props, self.embedder, parser)
 
             self.engine = ResolutionEngine(
                 config=self.config.clustering,
@@ -510,7 +515,7 @@ def response_is_resolution(pe_context):
 
 @then("the stored entity has a non-empty embedding")
 def entity_has_embedding(pe_context):
-    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE)
+    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE_NORMALIZED)
     assert entity is not None
     assert entity.embedding is not None
     assert len(entity.embedding) > 0
@@ -518,7 +523,7 @@ def entity_has_embedding(pe_context):
 
 @then(parsers.parse('the stored entity has a parsed_representation containing "{key}"'))
 def entity_has_parsed_repr_key(pe_context, key):
-    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE)
+    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE_NORMALIZED)
     assert entity is not None
     assert entity.parsed_representation is not None
     props = json.loads(entity.parsed_representation)
@@ -527,7 +532,7 @@ def entity_has_parsed_repr_key(pe_context, key):
 
 @then(parsers.parse('the parsed_representation contains key "{key}"'))
 def parsed_repr_contains_key(pe_context, key):
-    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE)
+    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE_NORMALIZED)
     assert entity is not None
     props = json.loads(entity.parsed_representation)
     assert key in props
@@ -535,7 +540,7 @@ def parsed_repr_contains_key(pe_context, key):
 
 @then(parsers.parse('the parsed_representation value for "{key}" contains "{substring}"'))
 def parsed_repr_value_contains(pe_context, key, substring):
-    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE)
+    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE_NORMALIZED)
     props = json.loads(entity.parsed_representation)
     assert key in props
     assert substring in props[key], f"Expected '{substring}' in '{props[key]}'"
@@ -543,7 +548,7 @@ def parsed_repr_value_contains(pe_context, key, substring):
 
 @then(parsers.parse('the parsed_representation value for "{key}" equals "{expected}"'))
 def parsed_repr_value_equals(pe_context, key, expected):
-    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE)
+    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE_NORMALIZED)
     props = json.loads(entity.parsed_representation)
     assert key in props
     assert props[key] == expected, f"Expected '{expected}', got '{props[key]}'"
@@ -551,7 +556,7 @@ def parsed_repr_value_equals(pe_context, key, expected):
 
 @then(parsers.parse('the parsed_representation value for "{key}" is lowercase'))
 def parsed_repr_value_is_lower(pe_context, key):
-    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE)
+    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE_NORMALIZED)
     props = json.loads(entity.parsed_representation)
     assert key in props
     # After uppercase + strip_company_suffixes + strip_dots, it's actually uppercase
@@ -564,7 +569,7 @@ def parsed_repr_value_is_lower(pe_context, key):
 
 @then(parsers.parse('the parsed_representation value for "{key}" does not start with whitespace'))
 def parsed_repr_no_leading_space(pe_context, key):
-    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE)
+    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE_NORMALIZED)
     props = json.loads(entity.parsed_representation)
     assert key in props
     assert props[key] == props[key].lstrip()
@@ -572,7 +577,7 @@ def parsed_repr_no_leading_space(pe_context, key):
 
 @then(parsers.parse('the parsed_representation value for "{key}" does not end with whitespace'))
 def parsed_repr_no_trailing_space(pe_context, key):
-    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE)
+    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE_NORMALIZED)
     props = json.loads(entity.parsed_representation)
     assert key in props
     assert props[key] == props[key].rstrip()
@@ -580,7 +585,7 @@ def parsed_repr_no_trailing_space(pe_context, key):
 
 @then(parsers.parse('the parsed_representation value for "{key}" does not contain "{char}"'))
 def parsed_repr_no_char(pe_context, key, char):
-    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE)
+    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE_NORMALIZED)
     props = json.loads(entity.parsed_representation)
     assert key in props
     assert char not in props[key]
@@ -588,7 +593,7 @@ def parsed_repr_no_char(pe_context, key, char):
 
 @then(parsers.parse("the stored entity embedding has dimension {dim:d}"))
 def embedding_has_dimension(pe_context, dim):
-    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE)
+    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE_NORMALIZED)
     assert entity is not None
     assert entity.embedding is not None
     assert len(entity.embedding) == dim
@@ -596,7 +601,7 @@ def embedding_has_dimension(pe_context, dim):
 
 @then("the stored entity embedding has dimension greater than 0")
 def embedding_has_positive_dimension(pe_context):
-    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE)
+    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE_NORMALIZED)
     assert entity is not None
     assert entity.embedding is not None
     assert len(entity.embedding) > 0
@@ -604,7 +609,7 @@ def embedding_has_positive_dimension(pe_context):
 
 @then("the stored entity embedding has L2 norm approximately 1.0")
 def embedding_unit_norm(pe_context):
-    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE)
+    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE_NORMALIZED)
     assert entity.embedding is not None
     norm = math.sqrt(sum(x * x for x in entity.embedding))
     assert abs(norm - 1.0) < 1e-6, f"Expected L2 norm ~1.0, got {norm}"
@@ -641,7 +646,7 @@ def second_member_score(pe_context):
 
 @then("the stored entity has an embedding from full content")
 def entity_has_full_content_embedding(pe_context):
-    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE)
+    entity = pe_context.storage.get_entity("bdd-source", pe_context.last_request_id, ORG_TYPE_NORMALIZED)
     assert entity is not None
     assert entity.embedding is not None
     assert len(entity.embedding) > 0

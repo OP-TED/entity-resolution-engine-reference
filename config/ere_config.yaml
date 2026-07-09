@@ -18,9 +18,13 @@ service:
   name: "ere-prototype"
   # Semantic version of this ERE deployment.
   version: "0.1.0"
-  # Supported entity types (URIs). Requests for types not in this list
-  # are rejected with an EREErrorResponse.
-  # Add or remove types based on what your ERE implementation can handle.
+  # Supported entity types. Accepts both short names and full RDF URIs:
+  #   Short names: "ORGANIZATION", "PERSON", "PROCEDURE"
+  #   Full URIs:   "http://www.w3.org/ns/org#Organization",
+  #                "http://xmlns.com/foaf/0.1/Person",
+  #                "http://data.europa.eu/a4g/ontology#Procedure"
+  # Both formats are interchangeable — the service normalizes to short names internally.
+  # Requests from the ERS may use either format in the entity_type field.
   supported_entity_types:
     - "ORGANIZATION"
     - "PERSON"

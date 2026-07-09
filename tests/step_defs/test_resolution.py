@@ -70,7 +70,7 @@ def no_clusters_exist(ere_context, entity_type):
 )
 def cluster_exists_with_content(ere_context, content):
     """Create a pre-existing cluster with the given representative content."""
-    entity_type = "http://www.w3.org/ns/org#Organization"
+    entity_type = "ORGANIZATION"
     cluster_id = f"existing-cluster-{hashlib.md5(content.encode()).hexdigest()[:8]}"
 
     entity = StoredEntity(
@@ -100,6 +100,11 @@ def cluster_exists_with_content(ere_context, content):
 )
 def multiple_clusters_exist(ere_context, entity_type):
     """Create several clusters with varying content for ranking tests."""
+    # Normalize entity_type to match what the service will use after normalization
+    from ere.entity_types import EntityTypeRegistry
+    registry = EntityTypeRegistry(ere_context.config.service.supported_entity_types)
+    if registry.is_supported(entity_type):
+        entity_type = registry.normalize(entity_type)
     contents = [
         "Alpha Corporation, London, UK, technology services",
         "Beta Industries, Paris, France, manufacturing",
@@ -241,8 +246,8 @@ def primary_candidate_deterministic(ere_context):
     """Verify the cluster ID is a SHA-256 hash of the entity triad."""
     response = ere_context.last_response
     primary = response["candidates"][0]
-    # Compute expected canonical ID
-    composite = "test-sourcereq-001http://www.w3.org/ns/org#Organization"
+    # Compute expected canonical ID (entity_type is normalized to short name)
+    composite = "test-sourcereq-001ORGANIZATION"
     expected_id = hashlib.sha256(composite.encode()).hexdigest()
     assert primary["cluster_id"] == expected_id
 

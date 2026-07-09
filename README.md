@@ -4,15 +4,17 @@ A modular, configurable Entity Resolution Engine (ERE) prototype that implements
 
 This template provides a working skeleton for building conformant ERE implementations, complete with BDD test cases, pluggable storage backends (MongoDB, PostgreSQL+pgvector), YAML-based configuration, Docker deployment, and structured traffic logging for use as an ERS testing platform.
 
+To build your own ERE, you can start by cloning this repository, choosing the storage engine (InMemory, Postgres or MongoDN) and selecting the components you need. Then implement the "clustering" code that adjusts to your particular use case.
+
+**Note**: Currently the configuration files enable MongoDB for storage.
+
 ## Key Features
 
 - **Pluggable storage backends** — InMemory, MongoDB 8.2 with mongot vector search, PostgreSQL + pgvector
-- **Pluggable messaging** — InMemory (testing) or Redis with connection pool
+- **Pluggable messaging** — InMemory (for testing) or Redis with connection pool
 - **Concurrent workers** — Configurable thread pool (1–32 workers) for parallel request processing
 - **Property extraction pipeline** — Parse RDF/TTL content, extract structured properties, apply preprocessing filters, batch-embed, and combine with configurable weights
-- **Quality enhancements** — Identifier exact-match boost (Q1), blocking key pre-filter (Q4), identifier mismatch penalty (Q6), representative update with re-scoring (Q7)
 - **Blocking keys** — Deterministic key partitioning to reduce similarity comparison space at scale
-- **Health check endpoint** — HTTP liveness/readiness probes for container orchestrators
 - **Per-entity-type singleton lock** — Prevents duplicate cluster creation under concurrent load
 - **Representative update** — Replaces cluster representative when a near-identical entity has more extracted properties, with automatic member re-scoring
 - **Vector search** — Native `$vectorSearch` via MongoDB mongot sidecar or pgvector HNSW indexes
@@ -530,17 +532,14 @@ Tests are organized into:
 
 - **Unit tests** (`tests/test_*.py`) — Test individual modules in isolation
 - **BDD feature tests** (`tests/features/*.feature` + `tests/step_defs/`) — Test contract compliance
-- **Docker deployment tests** (`tests/features/docker_deployment.feature`) — End-to-end Docker smoke tests
 
 ### Running Tests
 
 ```bash
-make test          # All tests (excludes Docker — fast, no Docker needed)
-make test-bdd      # BDD scenarios only (excludes Docker)
+make test          # All tests
+make test-bdd      # BDD scenarios only
 make test-unit     # Unit tests only
-make test-docker   # Docker deployment tests (builds image, starts stack)
-make test-all      # ALL tests including Docker
-make coverage      # Tests with coverage report (excludes Docker)
+make coverage      # Tests with coverage report
 ```
 
 ## Contract Compliance
@@ -563,11 +562,9 @@ This template implements the following contract guarantees:
 | `install` | Install dependencies via Poetry |
 | `lint` | Run ruff linter |
 | `format` | Auto-format code |
-| `test` | Run all tests (excludes Docker) |
-| `test-bdd` | Run BDD tests only (excludes Docker) |
+| `test` | Run all tests |
+| `test-bdd` | Run BDD tests only |
 | `test-unit` | Run unit tests only |
-| `test-docker` | Run Docker deployment BDD tests |
-| `test-all` | Run ALL tests including Docker |
 | `coverage` | Tests with coverage report |
 | `run` | Start ERE locally (in-memory) |
 | `run-redis` | Start ERE locally (Redis backend) |

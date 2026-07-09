@@ -74,7 +74,7 @@ def submit_valid_request(ere_context):
     ere_context.last_entity_triad = {
         "source_id": "contract-source",
         "request_id": "contract-001",
-        "entity_type": "http://www.w3.org/ns/org#Organization",
+        "entity_type": "ORGANIZATION",
     }
     return ere_context
 

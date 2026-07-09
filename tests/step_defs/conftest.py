@@ -38,8 +38,8 @@ def ere_context():
                     name="ere-bdd-test",
                     version="0.1.0",
                     supported_entity_types=[
-                        "http://www.w3.org/ns/org#Organization",
-                        "http://xmlns.com/foaf/0.1/Person",
+                        "ORGANIZATION",
+                        "PERSON",
                     ],
                 ),
                 messaging=MessagingConfig(backend="in_memory"),

@@ -46,7 +46,9 @@ from pathlib import Path
 from ere.config import load_config
 from ere.embedder import create_embedder
 from ere.engine import ResolutionEngine
+from ere.entity_types import EntityTypeRegistry
 from ere.messaging import create_broker
+from ere.models import EntityMentionResolutionRequest, EREMessage, FullRebuildRequest
 from ere.property_extraction import PropertyExtractionPipeline
 from ere.rdf_parser import RDFParser
 from ere.service import EREService
@@ -127,6 +129,29 @@ def _print_banner(config) -> None:
 # ─── Main ────────────────────────────────────────────────────────────────────
 
 
+def _dispatch_message(service: EREService, message: EREMessage) -> None:
+    """
+    Route an incoming message to the appropriate service handler.
+
+    Uses isinstance-based dispatch on the discriminated union result
+    from the message broker.
+
+    Args:
+        service: The ERE service instance.
+        message: The deserialized message (any supported type).
+    """
+    if isinstance(message, EntityMentionResolutionRequest):
+        service.process_request(message)
+    elif isinstance(message, FullRebuildRequest):
+        service.process_rebuild(message)
+    else:
+        logging.getLogger(__name__).warning(
+            "Unknown message type '%s' (id=%s) — skipping",
+            message.type,
+            message.ere_request_id,
+        )
+
+
 def main() -> None:
     """
     Main entry point for the ERE service.
@@ -176,6 +201,10 @@ def main() -> None:
     embedder = create_embedder(config.embedding) if config.embedding.enabled else None
 
     # Build property extraction pipeline registry
+    # Keys in the config may be short names (e.g., "ORGANIZATION") or full URIs.
+    # Normalize them through the entity type registry so they match the canonical
+    # form used by the service layer after entity_type normalization.
+    entity_type_registry = EntityTypeRegistry(config.service.supported_entity_types)
     property_pipelines: dict[str, PropertyExtractionPipeline] = {}
     if config.property_extraction.entity_types:
         if embedder is None:
@@ -185,15 +214,25 @@ def main() -> None:
             )
         else:
             parser = RDFParser()
-            for entity_type_uri, properties in config.property_extraction.entity_types.items():
-                property_pipelines[entity_type_uri] = PropertyExtractionPipeline(
+            for entity_type_key, properties in config.property_extraction.entity_types.items():
+                # Normalize the config key to the canonical short name
+                if entity_type_registry.is_supported(entity_type_key):
+                    normalized_key = entity_type_registry.normalize(entity_type_key)
+                else:
+                    normalized_key = entity_type_key
+                    logger.warning(
+                        "Property extraction key '%s' not in supported_entity_types — "
+                        "using as-is",
+                        entity_type_key,
+                    )
+                property_pipelines[normalized_key] = PropertyExtractionPipeline(
                     properties=properties,
                     embedder=embedder,
                     parser=parser,
                 )
                 logger.info(
                     "Created property extraction pipeline for '%s' with %d properties",
-                    entity_type_uri,
+                    normalized_key,
                     len(properties),
                 )
 
@@ -252,13 +291,13 @@ def main() -> None:
         try:
             while _running:
                 try:
-                    request = broker.consume_request()
+                    message = broker.consume_request()
                 except Exception as e:
                     logger.warning("Consumer error (will retry in 2s): %s", e)
                     time.sleep(2)
                     continue
-                if request is not None:
-                    service.process_request(request)
+                if message is not None:
+                    _dispatch_message(service, message)
         except KeyboardInterrupt:
             pass
         finally:
@@ -273,13 +312,13 @@ def main() -> None:
         try:
             while _running:
                 try:
-                    request = broker.consume_request()
+                    message = broker.consume_request()
                 except Exception as e:
                     logger.warning("Consumer error (will retry in 2s): %s", e)
                     time.sleep(2)
                     continue
-                if request is not None:
-                    pool.submit(service.process_request, request)
+                if message is not None:
+                    pool.submit(_dispatch_message, service, message)
         except KeyboardInterrupt:
             pass
         finally:
