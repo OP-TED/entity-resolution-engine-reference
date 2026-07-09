@@ -49,15 +49,29 @@ import json
 import logging
 from abc import ABC, abstractmethod
 from collections import deque
-from typing import Optional
+from typing import Annotated, Optional, Union
+
+from pydantic import TypeAdapter, Discriminator
 
 from ere.config import MessagingConfig
 from ere.models import (
     EREMessage,
     EntityMentionResolutionRequest,
+    FullRebuildRequest,
 )
 
 logger = logging.getLogger(__name__)
+
+# ─── Discriminated Union for Incoming Messages ───────────────────────────────
+
+# All message types that can arrive on the request channel.
+# Pydantic uses the ``type`` field as discriminator to select the correct class.
+IncomingMessage = Annotated[
+    Union[EntityMentionResolutionRequest, FullRebuildRequest],
+    Discriminator("type"),
+]
+
+_incoming_adapter: TypeAdapter[IncomingMessage] = TypeAdapter(IncomingMessage)
 
 
 # ─── Messaging Interface ─────────────────────────────────────────────────────
@@ -82,13 +96,14 @@ class MessageBroker(ABC):
         ...
 
     @abstractmethod
-    def consume_request(self) -> Optional[EntityMentionResolutionRequest]:
+    def consume_request(self) -> Optional[EREMessage]:
         """
         Consume the next request from the ERE request channel.
 
         Returns:
-            The next request message, or None if no message is available
-            within the configured poll timeout.
+            The next request message (any supported type via discriminated
+            union), or None if no message is available within the configured
+            poll timeout.
         """
         ...
 
@@ -128,16 +143,16 @@ class InMemoryBroker(MessageBroker):
         self._response_queue.append(data)
         logger.info("messaging-publish_response type=%s", message.type)
 
-    def consume_request(self) -> Optional[EntityMentionResolutionRequest]:
+    def consume_request(self) -> Optional[EREMessage]:
         """Consume next request from the in-memory request queue."""
         if not self._request_queue:
             return None
 
         raw = self._request_queue.popleft()
         try:
-            request = EntityMentionResolutionRequest.model_validate(raw)
-            logger.info("messaging-consume_request id=%s", request.ere_request_id)
-            return request
+            message = _incoming_adapter.validate_python(raw)
+            logger.info("messaging-consume_request type=%s id=%s", message.type, message.ere_request_id)
+            return message
         except Exception as e:
             logger.warning("messaging-consume_request PARSE_ERROR: %s", e)
             return None
@@ -221,7 +236,7 @@ class RedisBroker(MessageBroker):
         self._redis.rpush(self._response_channel, data)
         logger.info("messaging-publish_response channel=%s type=%s", self._response_channel, message.type)
 
-    def consume_request(self) -> Optional[EntityMentionResolutionRequest]:
+    def consume_request(self) -> Optional[EREMessage]:
         """
         Consume next request from the Redis request channel (blocking pop).
 
@@ -234,9 +249,9 @@ class RedisBroker(MessageBroker):
         _, raw_data = result
         try:
             data = json.loads(raw_data)
-            request = EntityMentionResolutionRequest.model_validate(data)
-            logger.info("messaging-consume_request id=%s", request.ere_request_id)
-            return request
+            message = _incoming_adapter.validate_python(data)
+            logger.info("messaging-consume_request type=%s id=%s", message.type, message.ere_request_id)
+            return message
         except Exception as e:
             logger.warning("messaging-consume_request PARSE_ERROR: %s", e)
             return None

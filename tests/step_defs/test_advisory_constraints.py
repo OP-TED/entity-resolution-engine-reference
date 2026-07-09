@@ -67,7 +67,7 @@ def no_clusters_exist(ere_context, entity_type):
 )
 def two_clusters_exist(ere_context, cluster_a, cluster_b):
     """Create two clusters with similar content for exclusion testing."""
-    entity_type = "http://www.w3.org/ns/org#Organization"
+    entity_type = "ORGANIZATION"
     base_content = "ACME Corporation, London, UK, technology services provider"
 
     for cluster_id, suffix in [(cluster_a, " alpha"), (cluster_b, " beta")]:
@@ -100,7 +100,7 @@ def two_clusters_exist(ere_context, cluster_a, cluster_b):
 )
 def cluster_with_similar_content(ere_context, cluster_id):
     """Create a cluster whose content is very similar to what will be submitted."""
-    entity_type = "http://www.w3.org/ns/org#Organization"
+    entity_type = "ORGANIZATION"
     # This content will be very similar to the test entity submitted in the When step
     content = "ACME Corporation, London, United Kingdom, +44 1234567890, technology"
 

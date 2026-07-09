@@ -80,13 +80,12 @@ class TestPropertyDefinition:
         )
         assert prop.weight == 0.01
 
-    def test_weight_zero_rejected(self):
-        """Weight of 0.0 is rejected (must be > 0)."""
-        with pytest.raises(ValidationError) as exc_info:
-            PropertyDefinition(
-                name="test", xpath="test/path", weight=0.0, filter="trim"
-            )
-        assert "weight" in str(exc_info.value).lower()
+    def test_weight_zero_accepted(self):
+        """Weight of 0.0 is valid (extract-only, no embedding contribution)."""
+        prop = PropertyDefinition(
+            name="test", xpath="test/path", weight=0.0, filter="trim"
+        )
+        assert prop.weight == 0.0
 
     def test_weight_negative_rejected(self):
         """Negative weight is rejected."""
@@ -387,8 +386,8 @@ property_extraction:
         config = load_config("config/ere_config.yaml")
         assert isinstance(config.property_extraction, PropertyExtractionConfig)
         entity_types = config.property_extraction.entity_types
-        assert "http://www.w3.org/ns/org#Organization" in entity_types
-        props = entity_types["http://www.w3.org/ns/org#Organization"]
+        assert "ORGANIZATION" in entity_types
+        props = entity_types["ORGANIZATION"]
         assert len(props) == 9
         assert props[0].name == "legal_name"
         assert props[1].name == "legal_identifier"

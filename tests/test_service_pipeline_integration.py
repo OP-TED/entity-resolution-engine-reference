@@ -116,11 +116,17 @@ def wired_service(full_config: EREConfig):
     broker = InMemoryBroker()
     embedder = create_embedder(full_config.embedding)
 
-    # Build pipeline registry (same logic as main.py)
+    # Build pipeline registry (same logic as main.py — normalize keys via registry)
+    from ere.entity_types import EntityTypeRegistry
+    entity_type_registry = EntityTypeRegistry(full_config.service.supported_entity_types)
     property_pipelines: dict[str, PropertyExtractionPipeline] = {}
     parser = RDFParser()
-    for entity_type_uri, properties in full_config.property_extraction.entity_types.items():
-        property_pipelines[entity_type_uri] = PropertyExtractionPipeline(
+    for entity_type_key, properties in full_config.property_extraction.entity_types.items():
+        if entity_type_registry.is_supported(entity_type_key):
+            normalized_key = entity_type_registry.normalize(entity_type_key)
+        else:
+            normalized_key = entity_type_key
+        property_pipelines[normalized_key] = PropertyExtractionPipeline(
             properties=properties,
             embedder=embedder,
             parser=parser,
@@ -195,7 +201,7 @@ class TestFullRequestFlowWithTTL:
         service.process_request(request)
 
         # Verify stored entity has an embedding
-        entity = storage.get_entity("test-source", "r-002", ORG_TYPE)
+        entity = storage.get_entity("test-source", "r-002", "ORGANIZATION")
         assert entity is not None
         assert entity.embedding is not None
         assert len(entity.embedding) > 0
@@ -225,7 +231,7 @@ class TestFullRequestFlowWithTTL:
 
         service.process_request(request)
 
-        entity = storage.get_entity("test-source", "r-003", ORG_TYPE)
+        entity = storage.get_entity("test-source", "r-003", "ORGANIZATION")
         assert entity is not None
         assert entity.embedding is not None
         # Should be the full-content embedding

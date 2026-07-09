@@ -16,6 +16,8 @@ from ere.models import (
     EntityMentionIdentifier,
     EntityMentionResolutionRequest,
     EntityMentionResolutionResponse,
+    FullRebuildRequest,
+    FullRebuildResponse,
 )
 
 
@@ -147,3 +149,72 @@ class TestErrorResponse:
         )
         data = error.model_dump(exclude_none=True)
         assert "error_trace" not in data
+
+
+class TestFullRebuildRequest:
+    def test_valid_request(self):
+        request = FullRebuildRequest(ere_request_id="rebuild-001")
+        assert request.type == "FullRebuildRequest"
+        assert request.ere_request_id == "rebuild-001"
+        assert request.timestamp is None
+
+    def test_with_timestamp(self):
+        ts = datetime.now(timezone.utc)
+        request = FullRebuildRequest(ere_request_id="rebuild-002", timestamp=ts)
+        assert request.timestamp == ts
+
+    def test_model_validate_from_dict(self):
+        data = {"type": "FullRebuildRequest", "ere_request_id": "rebuild-001"}
+        request = FullRebuildRequest.model_validate(data)
+        assert request.type == "FullRebuildRequest"
+        assert request.ere_request_id == "rebuild-001"
+
+    def test_serialization_round_trip(self):
+        request = FullRebuildRequest(ere_request_id="rebuild-003")
+        data = request.model_dump(mode="json")
+        restored = FullRebuildRequest.model_validate(data)
+        assert restored.ere_request_id == "rebuild-003"
+        assert restored.type == "FullRebuildRequest"
+
+    def test_type_discriminator_value(self):
+        request = FullRebuildRequest(ere_request_id="rebuild-004")
+        assert request.model_dump()["type"] == "FullRebuildRequest"
+
+
+class TestFullRebuildResponse:
+    def test_valid_response_default_status(self):
+        response = FullRebuildResponse(ere_request_id="rebuild-001")
+        assert response.type == "FullRebuildResponse"
+        assert response.status == "acknowledged"
+        assert response.ere_request_id == "rebuild-001"
+
+    def test_custom_status(self):
+        response = FullRebuildResponse(
+            ere_request_id="rebuild-002", status="completed"
+        )
+        assert response.status == "completed"
+
+    def test_model_validate_from_dict(self):
+        data = {
+            "type": "FullRebuildResponse",
+            "ere_request_id": "rebuild-001",
+            "status": "acknowledged",
+        }
+        response = FullRebuildResponse.model_validate(data)
+        assert response.type == "FullRebuildResponse"
+        assert response.status == "acknowledged"
+
+    def test_serialization_round_trip(self):
+        response = FullRebuildResponse(
+            ere_request_id="rebuild-005",
+            timestamp=datetime.now(timezone.utc),
+        )
+        data = response.model_dump(mode="json")
+        restored = FullRebuildResponse.model_validate(data)
+        assert restored.ere_request_id == "rebuild-005"
+        assert restored.status == "acknowledged"
+        assert restored.type == "FullRebuildResponse"
+
+    def test_type_discriminator_value(self):
+        response = FullRebuildResponse(ere_request_id="rebuild-006")
+        assert response.model_dump()["type"] == "FullRebuildResponse"

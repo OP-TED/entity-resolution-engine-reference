@@ -46,11 +46,14 @@ from datetime import datetime, timezone
 
 from ere.config import EREConfig
 from ere.engine import ResolutionEngine
+from ere.entity_types import EntityTypeRegistry
 from ere.messaging import MessageBroker
 from ere.models import (
     EREErrorResponse,
     EntityMentionResolutionRequest,
     EntityMentionResolutionResponse,
+    FullRebuildRequest,
+    FullRebuildResponse,
 )
 from ere.storage import StorageBackend
 from ere.traffic import TrafficLogger
@@ -117,7 +120,7 @@ class EREService:
         self._engine = engine
         self._broker = broker
         self._storage = storage
-        self._supported_types = set(config.service.supported_entity_types)
+        self._entity_type_registry = EntityTypeRegistry(config.service.supported_entity_types)
         self._traffic = TrafficLogger(config.logging)
 
     def process_request(self, request: EntityMentionResolutionRequest) -> None:
@@ -219,14 +222,47 @@ class EREService:
                 include_trace=self._config.logging.level == "DEBUG",
             )
 
+    def process_rebuild(self, request: FullRebuildRequest) -> None:
+        """
+        Process a full rebuild request.
+
+        Clears all stored data (clusters and entities) and publishes a
+        FullRebuildResponse acknowledgment to the response channel.
+
+        Args:
+            request: The incoming rebuild request from ERS.
+        """
+        logger.info(
+            "service-process_rebuild START id=%s",
+            request.ere_request_id,
+        )
+
+        self._storage.clear_all()
+
+        response = FullRebuildResponse(
+            ere_request_id=request.ere_request_id,
+            timestamp=datetime.now(timezone.utc),
+            status="acknowledged",
+        )
+
+        self._broker.publish_response(response)
+
+        logger.info(
+            "service-process_rebuild DONE id=%s status=acknowledged",
+            request.ere_request_id,
+        )
+
     def _validate_request(self, request: EntityMentionResolutionRequest) -> None:
         """
         Validate a resolution request before processing.
 
         Checks:
-            - Entity type is supported by this ERE
+            - Entity type is supported by this ERE (accepts both short names and full URIs)
             - Content size is within limits
             - Required fields are present and non-empty
+
+        Normalizes the entity_type to its canonical short name so downstream
+        code (engine, storage) uses a consistent key regardless of input format.
 
         Args:
             request: The request to validate.
@@ -238,12 +274,16 @@ class EREService:
         """
         entity_type = request.entity_mention.identifier.entity_type
 
-        # Check entity type support
-        if entity_type not in self._supported_types:
+        # Check entity type support and normalize to canonical short name
+        if not self._entity_type_registry.is_supported(entity_type):
             raise UnsupportedEntityTypeError(
                 f"Entity type '{entity_type}' is not supported. "
-                f"Supported types: {sorted(self._supported_types)}"
+                f"Supported types: {self._entity_type_registry.supported_short_names()}"
             )
+
+        # Normalize entity_type in-place so downstream code uses consistent key
+        normalized = self._entity_type_registry.normalize(entity_type)
+        request.entity_mention.identifier.entity_type = normalized
 
         # Check content size
         content_size = len(request.entity_mention.content.encode("utf-8"))
