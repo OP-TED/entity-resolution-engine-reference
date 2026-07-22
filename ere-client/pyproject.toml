@@ -1,0 +1,64 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# ERE Client — Project Configuration
+# ─────────────────────────────────────────────────────────────────────────────
+# CLI tool for testing the ERE prototype by publishing resolution requests
+# to Redis and consuming responses.
+#
+# Managed by Poetry (https://python-poetry.org/).
+# Install: poetry install
+# Run:     poetry run ere-client --help
+# ─────────────────────────────────────────────────────────────────────────────
+
+[project]
+name = "ere-client"
+version = "0.1.0"
+description = """
+  CLI client for testing the ERE prototype.
+  Publishes entity resolution requests to Redis and displays responses.
+"""
+authors = [
+    {name = "ERE Developer", email = "dev@example.com"}
+]
+readme = "README.md"
+license = "EUPL-1.2"
+requires-python = ">=3.12"
+
+[tool.poetry.dependencies]
+python = ">=3.12,<4.0"
+# Redis client for publishing requests and consuming responses.
+redis = ">=5.0,<6.0"
+# PyYAML for configuration file parsing.
+pyyaml = ">=6.0,<7.0"
+# Pydantic for message validation and serialization.
+pydantic = ">=2.10.6,<3.0.0"
+# Rich for coloured terminal output.
+rich = ">=13.0,<14.0"
+# Click for CLI argument parsing.
+click = ">=8.1,<9.0"
+
+[dependency-groups]
+dev = [
+    # pytest: Test framework.
+    "pytest (>=8.0,<9.0)",
+    # pytest-bdd: BDD/Gherkin test support.
+    "pytest-bdd (>=7.0,<8.0)",
+]
+
+[tool.poetry.scripts]
+ere-client = "ere_client.cli:main"
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry]
+packages = [
+  { include = "ere_client" }
+]
+
+[tool.ruff]
+target-version = "py312"
+
+# ─── Pytest Configuration ────────────────────────────────────────────────────
+[tool.pytest.ini_options]
+testpaths = ["tests"]

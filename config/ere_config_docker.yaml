@@ -1,0 +1,148 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# ERE Prototype Configuration — Docker / Redis Profile
+# ─────────────────────────────────────────────────────────────────────────────
+# This configuration is used when running with Docker Compose and the Redis
+# profile. It differs from the default config in one key way:
+#
+#   messaging.redis.host = "redis"
+#
+# In Docker Compose, services communicate via their service names as hostnames.
+# The ERE container resolves "redis" to the Redis container's IP on the shared
+# bridge network (ere-network).
+#
+# Usage:
+#   docker compose --profile redis up
+#   docker compose -f docker-compose.yml -f docker-compose.redis.yml up
+#
+# This file is mounted read-only into the container at /app/config/.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ─── Service Identity ────────────────────────────────────────────────────────
+service:
+  name: "ere-prototype"
+  version: "0.1.0"
+  # Entity types this ERE instance can resolve.
+  # Requests for types not in this list receive an EREErrorResponse.
+  # Accepts both short labels (as sent by the ERS tester) and full RDF URIs.
+  supported_entity_types:
+    - "ORGANIZATION"
+    - "PERSON"
+
+# ─── Messaging / Transport ──────────────────────────────────────────────────
+messaging:
+  # Use Redis as the message broker (production mode).
+  backend: "redis"
+  redis:
+    # "redis" is the Docker Compose service name — resolved via Docker DNS.
+    # Change this to an IP/hostname if connecting to an external Redis.
+    host: "ersys-redis"
+    port: 6379
+    db: 0
+    password: "changeme"
+    # Channel names must match what the ERS publishes/consumes.
+    request_channel: "ere_requests"
+    response_channel: "ere_responses"
+  # Seconds to wait on BLPOP before re-checking the shutdown flag.
+  poll_timeout: 5
+
+# ─── Clustering / Resolution ────────────────────────────────────────────────
+clustering:
+  # Minimum similarity score to assign an entity to an existing cluster.
+  similarity_threshold: 0.85
+  # Minimum confidence to include a cluster in the candidate list.
+  confidence_threshold: 0.50
+  # Maximum number of candidate clusters returned per response.
+  max_candidates: 5
+  # Similarity algorithm: "cosine", "jaccard", or "levenshtein".
+  similarity_algorithm: "cosine"
+  # Quality enhancement parameters
+  identifier_exact_match_boost: 0.30
+  identifier_mismatch_penalty: 0.02
+  representative_update_threshold: 0.90
+  # Blocking key pre-filter — reduces comparison space at scale.
+  # When enabled, only clusters sharing a blocking key are compared.
+  # Disable for small datasets; enable for 10K+ clusters.
+  blocking_enabled: false
+
+# ─── Storage ────────────────────────────────────────────────────────────────
+storage:
+  # Use MongoDB in Docker so the ERE container can connect to the
+  # service-name hostname exposed by Compose.
+  backend: "mongodb"
+  mongodb:
+    uri: "mongodb://ere:ere_dev_password@mongodb:27017/ere_prototype?authSource=admin&directConnection=true"
+    database: "ere_prototype"
+    entities_collection: "entities"
+    clusters_collection: "clusters"
+
+# ─── Logging ────────────────────────────────────────────────────────────────
+logging:
+  # Log level: DEBUG, INFO, WARNING, ERROR.
+  # Set to DEBUG to see full JSON payloads of every message.
+  level: "INFO"
+  format: "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+  # Traffic logging: display structured incoming/outgoing message summaries.
+  # Essential when using this ERE as a testing platform for the ERS.
+  traffic_log_payloads: true
+  # Truncate entity content in traffic logs to avoid flooding the console.
+  traffic_log_max_content_length: 500
+
+# ─── Embedding ──────────────────────────────────────────────────────────────
+embedding:
+  enabled: true
+  model_name: "sentence-transformers/all-MiniLM-L6-v2"
+  cache_dir: ".cache/embeddings"
+  normalize_embeddings: true
+  batch_size: 32
+  device: null
+
+# ─── Property Extraction ────────────────────────────────────────────────────
+property_extraction:
+  ORGANIZATION:
+    - name: "legal_name"
+      xpath: "org:Organization/epo:hasLegalName"
+      weight: 4.0
+      filter: ["trim", "uppercase", "strip_company_suffixes", "strip_dots"]
+    - name: "legal_identifier"
+      xpath: "org:Organization/epo:hasLegalIdentifier/skos:notation"
+      weight: 2.0
+      filter: ["uppercase", "alphanumeric"]
+    - name: "email"
+      xpath: "epo:hasPrimaryContactPoint/cccev:email"
+      weight: 0.0
+      filter: ["strip_spaces", "lowercase"]
+    - name: "telephone"
+      xpath: "epo:hasPrimaryContactPoint/cccev:telephone"
+      weight: 0.0
+      filter: ["strip_telephone_chars"]
+    - name: "country_code"
+      xpath: "cccev:registeredAddress/epo:hasCountryCode"
+      weight: 1.0
+      filter: ["trim", "last_part_of_url"]
+    - name: "nuts_code"
+      xpath: "cccev:registeredAddress/epo:hasNutsCode"
+      weight: 0.0
+      filter: ["trim", "last_part_of_url"]
+    - name: "post_code"
+      xpath: "cccev:registeredAddress/locn:postCode"
+      weight: 0.0
+      filter: ["uppercase", "alphanumeric"]
+    - name: "post_name"
+      xpath: "cccev:registeredAddress/locn:postName"
+      weight: 0.0
+      filter: ["uppercase", "remove_special_characters", "strip_dots", "strip_spaces"]
+    - name: "full_address"
+      xpath: "cccev:registeredAddress//locn:fullAddress"
+      weight: 0.0
+      filter: ["uppercase", "remove_special_characters", "strip_dots"]
+
+# ─── Operational Limits ─────────────────────────────────────────────────────
+limits:
+  # Maximum entity content size in bytes. Larger payloads are rejected.
+  max_content_size: 1048576  # 1 MB
+  # Processing timeout in seconds (per request).
+  processing_timeout: 25
+  # Number of concurrent worker threads for request processing.
+  # Set to 1 for sequential (default), higher for parallel throughput.
+  # Recommended: 2-4 for CPU-bound embedding, up to 8 if I/O-bound.
+  workers: 4

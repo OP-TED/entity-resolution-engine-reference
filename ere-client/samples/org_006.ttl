@@ -1,0 +1,29 @@
+@prefix org: <http://www.w3.org/ns/org#> .
+@prefix epo: <http://data.europa.eu/a4g/ontology#> .
+@prefix cccev: <https://data.europa.eu/m8g/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix locn: <http://www.w3.org/ns/locn#> .
+
+<http://data.europa.eu/a4g/resource/f678a901-2345-bcde-6789-0abcdef12345-06/Organization/ORG-0006>
+    a org:Organization ;
+    epo:hasLegalName "MINISTRY OF ECONOMY AND SUSTAINABLE DEVELOPMENT"@en ,
+                     "MINISTARSTVO GOSPODARSTVA I ODRŽIVOG RAZVOJA"@hr ;
+    epo:hasLegalIdentifier "HR-14645828877" ;
+    epo:hasBuyerLegalType <http://publications.europa.eu/resource/authority/buyer-legal-type/body-pl> ;
+    epo:hasMainActivity <http://publications.europa.eu/resource/authority/main-activity/gen-pub> ;
+    epo:hasPrimaryContactPoint <http://data.europa.eu/a4g/resource/f678a901-06/ContactPoint/CP-0006> ;
+    cccev:registeredAddress <http://data.europa.eu/a4g/resource/f678a901-06/Address/ADDR-0006> ;
+    adms:identifier <http://data.europa.eu/a4g/resource/f678a901-06/Identifier/ORG-0006> .
+
+<http://data.europa.eu/a4g/resource/f678a901-06/ContactPoint/CP-0006>
+    a epo:ContactPoint ;
+    cccev:email "info@mingor.hr" ;
+    cccev:telephone "+385 1 6106 111" .
+
+<http://data.europa.eu/a4g/resource/f678a901-06/Address/ADDR-0006>
+    a locn:Address ;
+    epo:hasCountryCode <http://publications.europa.eu/resource/authority/country/HRV> ;
+    epo:hasNutsCode <http://data.europa.eu/nuts/code/HR050> ;
+    locn:postCode "10000" ;
+    locn:postName "Zagreb" ;
+    locn:fullAddress "Ulica grada Vukovara 78, 10000 Zagreb, Croatia" .

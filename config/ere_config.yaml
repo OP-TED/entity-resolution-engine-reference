@@ -1,0 +1,246 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# ERE Prototype Configuration
+# ─────────────────────────────────────────────────────────────────────────────
+# This YAML file controls all configurable aspects of the ERE prototype.
+# Adjust values to tune clustering behaviour, messaging, and operational limits.
+#
+# All sections are optional — missing sections use sensible defaults defined
+# in ere/config.py. This allows minimal configs for simple deployments.
+#
+# For Docker deployments, see config/ere_config_docker.yaml which sets the
+# Redis host to the Docker service name.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ─── Service Identity ────────────────────────────────────────────────────────
+# Declares what this ERE instance is and what entity types it supports.
+service:
+  # Human-readable service name (appears in logs and startup banner).
+  name: "ere-prototype"
+  # Semantic version of this ERE deployment.
+  version: "0.1.0"
+  # Supported entity types. Accepts both short names and full RDF URIs:
+  #   Short names: "ORGANIZATION", "PERSON", "PROCEDURE"
+  #   Full URIs:   "http://www.w3.org/ns/org#Organization",
+  #                "http://xmlns.com/foaf/0.1/Person",
+  #                "http://data.europa.eu/a4g/ontology#Procedure"
+  # Both formats are interchangeable — the service normalizes to short names internally.
+  # Requests from the ERS may use either format in the entity_type field.
+  supported_entity_types:
+    - "ORGANIZATION"
+    - "PERSON"
+
+# ─── Messaging / Transport ──────────────────────────────────────────────────
+# Controls how the ERE communicates with the ERS (request/response channels).
+messaging:
+  # Broker backend: "redis" for production, "in_memory" for testing.
+  # In-memory mode requires no external services but loses messages on restart.
+  backend: "redis"
+  redis:
+    # Redis server hostname. Use "localhost" for local dev, "redis" for Docker.
+    host: "localhost"
+    port: 6379
+    # Redis database number (0-15). Use different DBs to isolate environments.
+    db: 0
+    password: "changeme"
+    # Channel/queue names for the ERS–ERE contract.
+    # These must match what the ERS publishes to / consumes from.
+    request_channel: "ere_requests"
+    response_channel: "ere_responses"
+  # Maximum seconds to wait on BLPOP before re-checking the shutdown flag.
+  # Lower values = faster shutdown response. Higher values = less CPU usage.
+  poll_timeout: 5
+
+# ─── Clustering / Resolution ────────────────────────────────────────────────
+# Parameters controlling the entity resolution algorithm.
+# These directly affect clustering quality and should be tuned per domain.
+clustering:
+  # Similarity threshold (0.0–1.0).
+  # Entities with similarity >= this value join an existing cluster.
+  # Entities below this threshold create a new singleton cluster.
+  # Higher = stricter matching (fewer false positives, more singletons).
+  # Lower = looser matching (more merges, risk of false positives).
+  similarity_threshold: 0.85
+  # Confidence threshold for including a cluster in the candidate list.
+  # Clusters scoring below this are excluded from the response entirely.
+  confidence_threshold: 0.50
+  # Maximum number of candidate clusters to return per response.
+  # ERS selects positionally (candidates[0] is the primary assignment).
+  max_candidates: 5
+  # Algorithm for computing similarity between entity contents.
+  # Options: "cosine" (character-level), "jaccard" (token-level),
+  #          "levenshtein" (edit-distance based).
+  # Production EREs should replace these with domain-specific embeddings.
+  similarity_algorithm: "cosine"
+  # Quality enhancement parameters
+  identifier_exact_match_boost: 0.30
+  identifier_mismatch_penalty: 0.02
+  representative_update_threshold: 0.90
+  # Blocking key pre-filter — reduces comparison space at scale.
+  # When enabled, only clusters sharing a blocking key are compared.
+  # Disable for small datasets; enable for 10K+ clusters.
+  blocking_enabled: false
+
+# ─── Storage ────────────────────────────────────────────────────────────────
+# Controls where clusters and entity mentions are persisted.
+storage:
+  # Backend: "in_memory" (testing), "mongodb" (document store), "postgres" (pgvector).
+  # In-memory storage is fast but all data is lost on service restart.
+  backend: "mongodb"
+
+  # MongoDB configuration (used when backend = "mongodb").
+  # Note: MongoDB 8.x is licensed under SSPL (not OSI-approved).
+  # FerretDB (Apache 2.0) is a wire-compatible alternative on the roadmap.
+  mongodb:
+    # Connection URI (supports auth, replica sets, SRV records).
+    uri: "mongodb://localhost:27017"
+    # Database name for ERE collections.
+    database: "ere_prototype"
+    # Collection names (customizable to avoid conflicts with other apps).
+    entities_collection: "entities"
+    clusters_collection: "clusters"
+
+  # PostgreSQL + pgvector configuration (used when backend = "postgres").
+  # Requires PostgreSQL 15+ with the pgvector extension installed.
+  postgres:
+    host: "localhost"
+    port: 5432
+    database: "ere_prototype"
+    user: "ere"
+    password: ""
+    # Vector embedding dimension for pgvector similarity search.
+    # Must match the output dimension of your embedding model.
+    # Common values: 384 (MiniLM), 768 (BERT), 1536 (OpenAI ada-002).
+    vector_dimension: 384
+
+# ─── Embedding ──────────────────────────────────────────────────────────────
+# Controls text embedding generation using Hugging Face sentence-transformers.
+embedding:
+  # Enable embeddings for semantic similarity. Requires sentence-transformers.
+  enabled: true
+  # Hugging Face model name. all-MiniLM-L6-v2 produces 384-dim vectors.
+  model_name: "sentence-transformers/all-MiniLM-L6-v2"
+  # Directory for persistent embedding cache (avoids recomputation).
+  cache_dir: ".cache/embeddings"
+  # Normalize vectors to unit length (required for cosine similarity).
+  normalize_embeddings: true
+  # Batch size for encoding multiple texts in a single model call.
+  batch_size: 32
+
+# ─── Logging ────────────────────────────────────────────────────────────────
+# Controls log output verbosity and traffic visibility.
+logging:
+  # Log level: DEBUG, INFO, WARNING, ERROR.
+  # DEBUG: Full JSON payloads of every message (verbose, for development).
+  # INFO: Structured traffic summaries + operational messages (recommended).
+  # WARNING: Only errors and warnings.
+  level: "INFO"
+  # Python logging format string.
+  format: "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+  # Traffic logging: display structured incoming/outgoing message summaries.
+  # When true, every request and response is logged with colour-coded formatting
+  # showing the entity triad, candidates, scores, and processing time.
+  # Essential when using this ERE as a testing platform for the ERS.
+  traffic_log_payloads: true
+  # Maximum characters of entity content to display in traffic logs.
+  # Longer content is truncated with a "[N more chars]" indicator.
+  # Set to 0 to suppress content display entirely.
+  traffic_log_max_content_length: 500
+
+# ─── Operational Limits ─────────────────────────────────────────────────────
+# Safety limits to protect the service from abuse or misconfiguration.
+limits:
+  # Maximum entity content size in bytes.
+  # Requests with content exceeding this limit are rejected with an error.
+  # Default: 1 MB. Adjust based on expected entity data sizes.
+  max_content_size: 1048576  # 1 MB
+  # Request processing timeout in seconds.
+  # If resolution takes longer than this, the request may be abandoned.
+  processing_timeout: 25
+  # Number of concurrent worker threads for request processing.
+  # Set to 1 for sequential (default), higher for parallel throughput.
+  # Recommended: 2-4 for CPU-bound embedding, up to 8 if I/O-bound.
+  workers: 4
+
+# ─── Property Extraction ────────────────────────────────────────────────────
+# Defines how to extract structured properties from RDF/TTL entity content.
+# When configured for an entity type, the system parses TTL content, extracts
+# individual properties via XPath-like selectors, applies preprocessing filters,
+# embeds each property individually, and combines vectors using configured weights.
+#
+# Structure: mapping from entity type URI to a list of property definitions.
+# Each property definition has:
+#   - name:   Human-readable identifier (unique within entity type, max 128 chars)
+#   - xpath:  Selector path to locate the property in RDF (max 512 chars)
+#             Format: "prefix:Type/prefix:property"
+#             Full URIs in angle brackets also supported: "<http://...>/<http://...>"
+#             Supported prefixes: org, foaf, skos, rdfs, rdf, dc, dct, schema,
+#                                 vcard, owl, xsd
+#   - weight: Numeric weight (0 <= weight <= 10) controlling importance in the
+#             final composite vector. Higher weight = more influence.
+#             A weight of 0 means the property is extracted for blocking/matching
+#             purposes but does NOT contribute to the composite embedding vector.
+#   - filter: Text preprocessing filter(s) applied before embedding.
+#             Can be a single string or a list of filters applied in sequence.
+#             Options:
+#               "uppercase" — convert all characters to uppercase
+#               "lowercase" — convert all characters to lowercase
+#               "trim" — remove leading/trailing whitespace
+#               "remove_special_characters" — NFKD normalize to ASCII, keep
+#                                             only alphanumeric and whitespace
+#               "strip_company_suffixes" — remove legal form suffixes (Ltd, GmbH, etc.)
+#               "strip_telephone_chars" — normalize phone numbers (+, digits only)
+#               "numeric" — keep only digit characters
+#               "strip_dots" — remove all period characters
+#               "strip_spaces" — remove all whitespace characters
+#               "alphanumeric" — keep only [a-zA-Z0-9]
+#               "last_part_of_url" — extract text after last '/' (stop filter)
+#
+# Behaviour notes:
+# - Multi-value properties are sorted lexicographically and joined with a space.
+# - Concatenated values exceeding 10,000 characters are truncated.
+# - Properties yielding empty strings after preprocessing are excluded.
+# - If ALL properties are empty/missing, the system falls back to embedding the
+#   full RDF/TTL content string directly.
+# - Duplicate property names within an entity type are rejected at startup.
+# - When no property_extraction section is present for a given entity type,
+#   the system falls back to embedding the full content string directly.
+property_extraction:
+  ORGANIZATION:
+    - name: "legal_name"
+      xpath: "org:Organization/epo:hasLegalName"
+      weight: 4.0
+      filter: ["trim", "uppercase", "strip_company_suffixes", "strip_dots"]
+    - name: "legal_identifier"
+      xpath: "org:Organization/epo:hasLegalIdentifier/skos:notation"
+      weight: 2.0
+      filter: ["uppercase", "alphanumeric"]
+    - name: "email"
+      xpath: "epo:hasPrimaryContactPoint/cccev:email"
+      weight: 0.0
+      filter: ["strip_spaces", "lowercase"]
+    - name: "telephone"
+      xpath: "epo:hasPrimaryContactPoint/cccev:telephone"
+      weight: 0.0
+      filter: ["strip_telephone_chars"]
+    - name: "country_code"
+      xpath: "cccev:registeredAddress/epo:hasCountryCode"
+      weight: 1.0
+      filter: ["trim", "last_part_of_url"]
+    - name: "nuts_code"
+      xpath: "cccev:registeredAddress/epo:hasNutsCode"
+      weight: 0.0
+      filter: ["trim", "last_part_of_url"]
+    - name: "post_code"
+      xpath: "cccev:registeredAddress/locn:postCode"
+      weight: 0.0
+      filter: ["uppercase", "alphanumeric"]
+    - name: "post_name"
+      xpath: "cccev:registeredAddress/locn:postName"
+      weight: 0.0
+      filter: ["uppercase", "remove_special_characters", "strip_dots", "strip_spaces"]
+    - name: "full_address"
+      xpath: "cccev:registeredAddress//locn:fullAddress"
+      weight: 0.0
+      filter: ["uppercase", "remove_special_characters", "strip_dots"]
+
+

@@ -1,0 +1,28 @@
+@prefix org: <http://www.w3.org/ns/org#> .
+@prefix epo: <http://data.europa.eu/a4g/ontology#> .
+@prefix cccev: <https://data.europa.eu/m8g/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix locn: <http://www.w3.org/ns/locn#> .
+
+<http://data.europa.eu/a4g/resource/e567f890-1234-abcd-5678-90abcdef1234-05/Organization/ORG-0005>
+    a org:Organization ;
+    epo:hasLegalName "CROATIAN WATERS - HRVATSKE VODE"@en ;
+    epo:hasLegalIdentifier "28219709213" ;
+    epo:hasBuyerLegalType <http://publications.europa.eu/resource/authority/buyer-legal-type/la> ;
+    epo:hasMainActivity <http://publications.europa.eu/resource/authority/main-activity/water> ;
+    epo:hasPrimaryContactPoint <http://data.europa.eu/a4g/resource/e567f890-05/ContactPoint/CP-0005> ;
+    cccev:registeredAddress <http://data.europa.eu/a4g/resource/e567f890-05/Address/ADDR-0005> ;
+    adms:identifier <http://data.europa.eu/a4g/resource/e567f890-05/Identifier/ORG-0005> .
+
+<http://data.europa.eu/a4g/resource/e567f890-05/ContactPoint/CP-0005>
+    a epo:ContactPoint ;
+    cccev:email "nabava@voda.hr" ;
+    cccev:telephone "003851 6307333" .
+
+<http://data.europa.eu/a4g/resource/e567f890-05/Address/ADDR-0005>
+    a locn:Address ;
+    epo:hasCountryCode <http://publications.europa.eu/resource/authority/country/HRV> ;
+    epo:hasNutsCode <http://data.europa.eu/nuts/code/HR050> ;
+    locn:postCode "10000" ;
+    locn:postName "Zagreb" ;
+    locn:fullAddress "Ul. grada Vukovara 220, Zagreb, HR" .

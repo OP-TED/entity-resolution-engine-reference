@@ -1,0 +1,34 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# ERE Client Configuration
+# ─────────────────────────────────────────────────────────────────────────────
+# Controls how the CLI client connects to Redis and formats requests.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ─── Redis Connection ────────────────────────────────────────────────────────
+redis:
+  # Use localhost for the host-run client. The shared ersys-redis hostname is
+  # only resolvable from inside the Docker network used by the ERE service.
+  host: "localhost"
+  port: 6379
+  db: 0
+  password: "changeme"
+  # Channel names — must match the ERE service configuration.
+  request_channel: "ere_requests"
+  response_channel: "ere_responses"
+
+# ─── Request Defaults ────────────────────────────────────────────────────────
+# Default values used when not explicitly provided via CLI flags.
+defaults:
+  # Source ID identifying this client instance.
+  source_id: "ere-client"
+  # Entity type URI for resolution requests.
+  entity_type: "http://www.w3.org/ns/org#Organization"
+  # MIME type of entity content.
+  content_type: "text/turtle"
+
+# ─── Response Handling ───────────────────────────────────────────────────────
+response:
+  # Maximum seconds to wait for a response from the ERE.
+  timeout: 30
+  # Whether to poll continuously for responses (listen mode).
+  poll_interval: 1

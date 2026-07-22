@@ -1,0 +1,28 @@
+@prefix org: <http://www.w3.org/ns/org#> .
+@prefix epo: <http://data.europa.eu/a4g/ontology#> .
+@prefix cccev: <https://data.europa.eu/m8g/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix locn: <http://www.w3.org/ns/locn#> .
+
+<http://data.europa.eu/a4g/resource/d012e345-6789-f012-0123-4abcdef56789-10/Organization/ORG-0010>
+    a org:Organization ;
+    epo:hasLegalName "Villmond Luxembourg SaRL"@en ;
+    epo:hasLegalIdentifier "LU-1966050615690" ;
+    epo:hasBuyerLegalType <http://publications.europa.eu/resource/authority/buyer-legal-type/body-pl> ;
+    epo:hasMainActivity <http://publications.europa.eu/resource/authority/main-activity/env-pro> ;
+    epo:hasPrimaryContactPoint <http://data.europa.eu/a4g/resource/d012e345-10/ContactPoint/CP-0010> ;
+    cccev:registeredAddress <http://data.europa.eu/a4g/resource/d012e345-10/Address/ADDR-0010> ;
+    adms:identifier <http://data.europa.eu/a4g/resource/d012e345-10/Identifier/ORG-0010> .
+
+<http://data.europa.eu/a4g/resource/d012e345-10/ContactPoint/CP-0010>
+    a epo:ContactPoint ;
+    cccev:email "info@villmond.lu" ;
+    cccev:telephone "+352 691 145857" .
+
+<http://data.europa.eu/a4g/resource/d012e345-10/Address/ADDR-0010>
+    a locn:Address ;
+    epo:hasCountryCode <http://publications.europa.eu/resource/authority/country/LUX> ;
+    epo:hasNutsCode <http://data.europa.eu/nuts/code/LU001> ;
+    locn:postCode "8365" ;
+    locn:postName "Hwgen" ;
+    locn:fullAddress "1, Jeckelsgaass" .

@@ -1,0 +1,28 @@
+@prefix org: <http://www.w3.org/ns/org#> .
+@prefix epo: <http://data.europa.eu/a4g/ontology#> .
+@prefix cccev: <https://data.europa.eu/m8g/> .
+@prefix adms: <http://www.w3.org/ns/adms#> .
+@prefix locn: <http://www.w3.org/ns/locn#> .
+
+<http://data.europa.eu/a4g/resource/a123b456-7890-abcd-ef12-345678901234-03/Organization/ORG-0003>
+    a org:Organization ;
+    epo:hasLegalName "ENV. PROTECTION & ENERGY EFFICIENCY FUND"@en ;
+    epo:hasLegalIdentifier "60753488862" ;
+    epo:hasBuyerLegalType <http://publications.europa.eu/resource/authority/buyer-legal-type/body-pl> ;
+    epo:hasMainActivity <http://publications.europa.eu/resource/authority/main-activity/env-pro> ;
+    epo:hasPrimaryContactPoint <http://data.europa.eu/a4g/resource/a123b456-03/ContactPoint/CP-0003> ;
+    cccev:registeredAddress <http://data.europa.eu/a4g/resource/a123b456-03/Address/ADDR-0003> ;
+    adms:identifier <http://data.europa.eu/a4g/resource/a123b456-03/Identifier/ORG-0003> .
+
+<http://data.europa.eu/a4g/resource/a123b456-03/ContactPoint/CP-0003>
+    a epo:ContactPoint ;
+    cccev:email "info@fzoeu.hr" ;
+    cccev:telephone "+385-1-5391800" .
+
+<http://data.europa.eu/a4g/resource/a123b456-03/Address/ADDR-0003>
+    a locn:Address ;
+    epo:hasCountryCode <http://publications.europa.eu/resource/authority/country/HRV> ;
+    epo:hasNutsCode <http://data.europa.eu/nuts/code/HR050> ;
+    locn:postCode "10 000" ;
+    locn:postName "ZAGREB" ;
+    locn:fullAddress "Radnička cesta 80, Zagreb" .
