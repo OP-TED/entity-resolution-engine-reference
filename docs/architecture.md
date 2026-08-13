@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the high-level architecture of the ERE Prototype Template, including internal component structure and deployment topology.
+This document describes the high-level architecture of the Entity Resolution Engine (ERE), including internal component structure and deployment topology.
 
 For runtime behaviour, see [sequence-diagrams.md](sequence-diagrams.md). For type hierarchies, see [class-diagrams.md](class-diagrams.md). For setup instructions, see [development-guide.md](development-guide.md).
 

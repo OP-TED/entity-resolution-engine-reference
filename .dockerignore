@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# ERE Prototype — Docker Build Context Exclusions
+# Entity Resolution Engine — Docker Build Context Exclusions
 # ─────────────────────────────────────────────────────────────────────────────
 # Files and directories listed here are excluded from the Docker build context.
 # This reduces build time and image size by preventing unnecessary files from

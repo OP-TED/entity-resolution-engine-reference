@@ -36,7 +36,7 @@ def ere_context():
             self.config = EREConfig(
                 service=ServiceConfig(
                     name="ere-bdd-test",
-                    version="0.1.0",
+                    version="1.0.0",
                     supported_entity_types=[
                         "ORGANIZATION",
                         "PERSON",

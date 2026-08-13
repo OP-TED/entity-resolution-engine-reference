@@ -1,6 +1,6 @@
 # Sequence Diagrams
 
-This document contains Mermaid sequence diagrams depicting the runtime message flows between components in the ERE Prototype Template. Each diagram shows a specific interaction pattern with participants, message types, and decision points.
+This document contains Mermaid sequence diagrams depicting the runtime message flows between components in the Entity Resolution Engine. Each diagram shows a specific interaction pattern with participants, message types, and decision points.
 
 For the overall component architecture, see [architecture.md](architecture.md). For class hierarchies, see [class-diagrams.md](class-diagrams.md).
 

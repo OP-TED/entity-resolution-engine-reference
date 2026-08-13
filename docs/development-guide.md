@@ -1,6 +1,6 @@
 # Development Guide
 
-Comprehensive guide for setting up, developing, testing, and deploying the ERE Prototype Template.
+Comprehensive guide for setting up, developing, testing, and deploying the Entity Resolution Engine.
 
 For architecture overview, see [architecture.md](architecture.md). For API flows, see [sequence-diagrams.md](sequence-diagrams.md).
 
@@ -24,7 +24,7 @@ For architecture overview, see [architecture.md](architecture.md). For API flows
 ```bash
 # Clone and enter the project
 git clone <repository-url>
-cd ere-prototype-template
+cd entity-resolution-engine
 
 # Install dependencies (ERE service)
 make install
@@ -82,8 +82,8 @@ Configuration is loaded from YAML with environment variable overrides:
 ```yaml
 # config/ere_config.yaml
 service:
-  name: ere-prototype
-  version: "0.1.0"
+  name: entity-resolution-engine
+  version: "1.0.0"
   supported_entity_types:
     - "ORGANIZATION"
     - "PERSON"
@@ -171,8 +171,8 @@ No configuration needed. Data is lost on restart. Best for:
 storage:
   backend: mongodb
   mongodb:
-    uri: "mongodb://ere:ere_dev_password@mongodb:27017/ere_prototype?authSource=admin&directConnection=true"
-    database: "ere_prototype"
+    uri: "mongodb://ere:${MONGODB_PASSWORD}@mongodb:27017/ere?authSource=admin&directConnection=true"
+    database: "ere"
     entities_collection: "entities"
     clusters_collection: "clusters"
 ```
@@ -190,7 +190,7 @@ storage:
   postgres:
     host: localhost
     port: 5432
-    database: ere_prototype
+    database: ere
     user: ere
     password: ""
     vector_dimension: 384

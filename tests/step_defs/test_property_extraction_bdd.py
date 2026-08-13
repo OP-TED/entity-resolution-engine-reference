@@ -156,7 +156,7 @@ def pe_context():
             self.config = EREConfig(
                 service=ServiceConfig(
                     name="ere-bdd-pe-test",
-                    version="0.1.0",
+                    version="1.0.0",
                     supported_entity_types=[ORG_TYPE, PERSON_TYPE],
                 ),
                 messaging=MessagingConfig(backend="in_memory"),

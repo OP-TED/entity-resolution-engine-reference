@@ -48,6 +48,7 @@ import hashlib
 import json
 import logging
 import threading
+import uuid
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING
 
@@ -623,6 +624,20 @@ class ResolutionEngine:
             # use it (this supports the timeout/re-request flow)
             if proposed_cluster_ids and len(proposed_cluster_ids) == 1:
                 new_cluster_id = proposed_cluster_ids[0]
+
+            # If the canonical (or proposed) ID is in the excluded set, generate
+            # an alternative ID. This handles the re-resolution flow where a curator
+            # rejected the previous cluster assignment and the ERS re-submits with
+            # that cluster excluded — we must not recreate/reuse the same cluster.
+            if new_cluster_id in excluded:
+                new_cluster_id = hashlib.sha256(
+                    f"{entity_mention.identifier.source_id}{entity_mention.identifier.request_id}"
+                    f"{entity_mention.identifier.entity_type}{uuid.uuid4().hex}".encode()
+                ).hexdigest()
+                logger.info(
+                    "engine-resolve EXCLUDED_CANONICAL_ID generating alternative id=%.20s",
+                    new_cluster_id,
+                )
 
             stored_entity = StoredEntity(
                 source_id=entity_mention.identifier.source_id,

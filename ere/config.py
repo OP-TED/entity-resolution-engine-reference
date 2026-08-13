@@ -29,7 +29,7 @@ Dependencies:
       for all configuration sections. Chosen for its ergonomic API and strong
       typing support over alternatives like dataclasses or attrs.
     - PyYAML: Parses YAML configuration files. YAML is preferred over JSON/TOML
-      for human-readable, comment-friendly configuration in research prototypes.
+      for human-readable, comment-friendly configuration.
 
 Architecture:
     The module follows the **Configuration as Code** pattern: all runtime behavior
@@ -63,8 +63,8 @@ class ServiceConfig(BaseModel):
         handles organizations, another handles persons).
     """
 
-    name: str = "ere-prototype"
-    version: str = "0.1.0"
+    name: str = "entity-resolution-engine"
+    version: str = "1.0.0"
     supported_entity_types: list[str] = Field(
         default_factory=lambda: ["http://www.w3.org/ns/org#Organization"]
     )
@@ -118,8 +118,7 @@ class ClusteringConfig(BaseModel):
     Design Rationale:
         Exposing these as configuration allows experimentation with
         different threshold values without code changes — essential
-        for the research prototype workflow where parameters are tuned
-        iteratively based on evaluation results.
+        for iterative tuning based on evaluation results.
 
     Args (Fields):
         similarity_threshold: Minimum pairwise similarity score required
@@ -185,11 +184,11 @@ class StorageMongoConfig(BaseModel):
     """
 
     uri: str = Field(
-        default="mongodb://localhost:27017",
+        default="mongodb://localhost:27018",
         description="MongoDB connection URI (supports authentication, replica sets, etc.)",
     )
     database: str = Field(
-        default="ere_prototype",
+        default="entity-resolution-engine-reference",
         description="Database name for ERE collections",
     )
     # Collection names
@@ -223,7 +222,7 @@ class StoragePostgresConfig(BaseModel):
 
     host: str = "localhost"
     port: int = 5432
-    database: str = "ere_prototype"
+    database: str = "ere_reference"
     user: str = "ere"
     password: str = ""
     # pgvector embedding dimension (must match your embedding model output)
@@ -291,9 +290,9 @@ class LoggingConfig(BaseModel):
     which is invaluable for debugging resolution behavior in development.
 
     Design Rationale:
-        Traffic payload logging is enabled by default for the prototype to
-        aid development debugging. The max_content_length truncation prevents
-        log files from growing excessively with large entity content.
+        Traffic payload logging is enabled by default to aid development
+        debugging. The max_content_length truncation prevents log files
+        from growing excessively with large entity content.
     """
 
     level: str = "INFO"
@@ -317,8 +316,8 @@ class LimitsConfig(BaseModel):
 
     Design Rationale:
         Explicit limits prevent unbounded resource consumption from malformed
-        or oversized requests, which is important even in a prototype to
-        maintain predictable behavior during evaluation runs.
+        or oversized requests, maintaining predictable behavior during
+        evaluation runs.
     """
 
     max_content_size: int = Field(default=1048576, description="Max content size in bytes")
@@ -455,7 +454,7 @@ class PropertyExtractionConfig(BaseModel):
 
 
 class EREConfig(BaseModel):
-    """Root configuration model for the ERE prototype.
+    """Root configuration model for the Entity Resolution Engine.
 
     Aggregates all configuration sections into a single validated object.
     All sections are optional and fall back to sensible defaults, allowing
@@ -513,7 +512,7 @@ def load_config(path: Optional[str | Path] = None) -> EREConfig:
     Example:
         >>> config = load_config("config/ere_config.yaml")
         >>> config.service.name
-        'ere-prototype'
+        'entity-resolution-engine'
 
         >>> config = load_config()  # All defaults
         >>> config.messaging.backend

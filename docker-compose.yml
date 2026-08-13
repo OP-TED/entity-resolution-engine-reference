@@ -1,7 +1,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# ERE Prototype — Docker Compose
+# Entity Resolution Engine — Docker Compose
 # ─────────────────────────────────────────────────────────────────────────────
-# Defines the service topology for the ERE prototype deployment.
+# Defines the service topology for the ERE deployment.
 #
 # Services:
 #   ere           — The Entity Resolution Engine (always started)
@@ -33,7 +33,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: ere-prototype
+    container_name: ere-service
     restart: unless-stopped
     volumes:
       # Mount config directory for live configuration changes without rebuild.
@@ -141,21 +141,24 @@ services:
     volumes:
       - mongodb-data:/data/db
       - ./config/mongodb/mongod.conf:/etc/mongod.conf:ro
-      - ./config/mongodb/keyfile:/etc/mongodb/keyfile:ro
+      - ./config/mongodb/keyfile:/etc/mongodb/keyfile.orig:ro
     environment:
       # Mitigate tcmalloc/rseq issue on kernel >= 6.19 (OrbStack, newer Linux)
       - GLIBC_TUNABLES=glibc.pthread.rseq=0
     # Bypass the entrypoint's kernel version check by invoking mongod directly.
     # The entrypoint refuses to start on kernel >= 6.19 due to a tcmalloc issue,
     # but setting GLIBC_TUNABLES=glibc.pthread.rseq=0 makes it safe.
-    entrypoint: ["mongod"]
-    command: ["--config", "/etc/mongod.conf"]
+    # Also fix keyfile permissions (Docker on macOS may not preserve chmod 400).
+    entrypoint: ["bash", "-c", "cp /etc/mongodb/keyfile.orig /tmp/mongodb-keyfile && chmod 400 /tmp/mongodb-keyfile && chown mongodb:mongodb /tmp/mongodb-keyfile 2>/dev/null; exec mongod --config /etc/mongod.conf"]
+    command: []
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "try { rs.status().ok } catch(e) { 0 }"]
-      interval: 10s
-      timeout: 5s
+      # Check mongod is responsive. Use ping (not rs.status) because the replica
+      # set is initialized by mongodb-init AFTER mongod starts.
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 3s
       retries: 10
-      start_period: 15s
+      start_period: 10s
     networks:
       - ere-network
 
@@ -256,11 +259,11 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     environment:
-      POSTGRES_DB: ere_prototype
+      POSTGRES_DB: ere
       POSTGRES_USER: ere
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ere_dev_password}
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ere -d ere_prototype"]
+      test: ["CMD-SHELL", "pg_isready -U ere -d ere"]
       interval: 10s
       timeout: 5s
       retries: 5

@@ -20,7 +20,7 @@ class TestLoadConfig:
         """Loading with None returns a valid default configuration."""
         config = load_config(None)
         assert isinstance(config, EREConfig)
-        assert config.service.name == "ere-prototype"
+        assert config.service.name == "entity-resolution-engine"
         assert config.clustering.similarity_threshold == 0.75
 
     def test_load_config_from_yaml(self, tmp_path):
@@ -148,8 +148,8 @@ storage:
     def test_mongodb_config_defaults(self):
         """MongoDB config has sensible defaults."""
         config = load_config(None)
-        assert config.storage.mongodb.uri == "mongodb://localhost:27017"
-        assert config.storage.mongodb.database == "ere_prototype"
+        assert config.storage.mongodb.uri == "mongodb://localhost:27018"
+        assert config.storage.mongodb.database == "entity-resolution-engine-reference"
         assert config.storage.mongodb.entities_collection == "entities"
         assert config.storage.mongodb.clusters_collection == "clusters"
 

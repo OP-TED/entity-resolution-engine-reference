@@ -26,6 +26,18 @@ for i in $(seq 1 60); do
     sleep 1
 done
 
+# Check if auth is already configured (i.e., this is a restart with existing data)
+echo "[init] Checking if MongoDB is already initialized..."
+AUTH_CHECK=$(mongosh --host "$MONGOD_HOST" --port 27017 -u "$ADMIN_USER" -p "$ADMIN_PASS" --authenticationDatabase admin --quiet --eval "
+    try { var s = rs.status(); print('ALREADY_INITIALIZED'); }
+    catch(e) { print('NOT_INITIALIZED'); }
+" 2>/dev/null || echo "NO_AUTH")
+
+if [ "$AUTH_CHECK" = "ALREADY_INITIALIZED" ]; then
+    echo "[init] MongoDB already initialized (replica set active, auth configured). Nothing to do."
+    exit 0
+fi
+
 # Step 1: Initialize replica set (localhost exception — no auth needed on fresh deploy)
 echo "[init] Initializing replica set..."
 mongosh --host "$MONGOD_HOST" --port 27017 --quiet --eval "
@@ -37,6 +49,7 @@ try {
         print('[init] Replica set already initialized.');
     } else {
         print('[init] rs.initiate error: ' + e.message);
+        throw e;
     }
 }
 "
@@ -103,8 +116,8 @@ try {
         user: 'ere',
         pwd: 'ere_dev_password',
         roles: [
-            { role: 'readWrite', db: 'ere_prototype' },
-            { role: 'dbAdmin', db: 'ere_prototype' }
+            { role: 'readWrite', db: 'ere' },
+            { role: 'dbAdmin', db: 'ere' }
         ]
     });
     print('[init] Created ere user.');

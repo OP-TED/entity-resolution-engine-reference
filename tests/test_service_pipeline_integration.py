@@ -91,7 +91,7 @@ def full_config(property_config: PropertyExtractionConfig) -> EREConfig:
     return EREConfig(
         service=ServiceConfig(
             name="ere-test",
-            version="0.1.0",
+            version="1.0.0",
             supported_entity_types=[ORG_TYPE],
         ),
         messaging=MessagingConfig(backend="in_memory"),

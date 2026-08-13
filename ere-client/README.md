@@ -1,6 +1,6 @@
 # ERE Client
 
-CLI tool for testing the ERE prototype. Publishes entity resolution requests to Redis and displays responses with formatted, colour-coded output.
+CLI tool for the Entity Resolution Engine. Publishes entity resolution requests to Redis and displays responses with formatted, colour-coded output.
 
 ## Requirements
 
@@ -212,7 +212,7 @@ Tests are located in `tests/features/` (Gherkin) and `tests/step_defs/` (Python 
 | `flush` | Clear all pending messages |
 | `clean` | Remove caches |
 
-## Usage with the ERE Prototype
+## Usage with the ERE Service
 
 1. Start the ERE with Redis from the parent directory:
    ```bash
