@@ -15,6 +15,14 @@
 #   docker compose -f docker-compose.yml -f docker-compose.redis.yml up
 #
 # This file is mounted read-only into the container at /app/config/.
+#
+# Any value below may reference an environment variable instead of a literal:
+#   ${VAR_NAME}             — resolved from the environment; startup fails if unset.
+#   ${VAR_NAME:-default}    — resolved from the environment, falling back to
+#                             "default" if VAR_NAME is unset.
+# A `.env` file (searched for starting at the current working directory) is
+# loaded automatically before these placeholders are resolved, and its values
+# override any same-named variable already present in the shell.
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ─── Service Identity ────────────────────────────────────────────────────────
@@ -25,8 +33,7 @@ service:
   # Requests for types not in this list receive an EREErrorResponse.
   # Accepts both short labels (as sent by the ERS tester) and full RDF URIs.
   supported_entity_types:
-    - "ORGANIZATION"
-    - "PERSON"
+    - "ORGANISATION"
 
 # ─── Messaging / Transport ──────────────────────────────────────────────────
 messaging:
@@ -38,7 +45,7 @@ messaging:
     host: "ersys-redis"
     port: 6379
     db: 0
-    password: "changeme"
+    password: "${REDIS_PASSWORD:-changeme}"
     # Channel names must match what the ERS publishes/consumes.
     request_channel: "ere_requests"
     response_channel: "ere_responses"
@@ -70,7 +77,7 @@ storage:
   # service-name hostname exposed by Compose.
   backend: "mongodb"
   mongodb:
-    uri: "mongodb://ere:ere_dev_password@mongodb:27017/ere?authSource=admin&directConnection=true"
+    uri: "${MONGODB_URI:-mongodb://ere:ere_dev_password@mongodb:27017/ere?authSource=admin&directConnection=true}"
     database: "ere"
     entities_collection: "entities"
     clusters_collection: "clusters"
@@ -98,7 +105,7 @@ embedding:
 
 # ─── Property Extraction ────────────────────────────────────────────────────
 property_extraction:
-  ORGANIZATION:
+  ORGANISATION:
     - name: "legal_name"
       xpath: "org:Organization/epo:hasLegalName"
       weight: 4.0

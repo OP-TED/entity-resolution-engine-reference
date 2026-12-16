@@ -30,7 +30,7 @@ cd entity-resolution-engine
 make install
 
 # Install client dependencies
-cd ere-client && make install && cd ..
+cd src/ere-client && make install && cd ../..
 
 # Run tests (no external services needed)
 make test
@@ -43,9 +43,11 @@ make docker-up
 
 ## Dependency Management
 
-### ERE Service (root `pyproject.toml`)
+### ERE Service (`src/pyproject.toml`)
 
 ```bash
+cd src
+
 # Install base dependencies
 poetry install
 
@@ -62,10 +64,10 @@ poetry install --extras embeddings
 poetry install --all-extras
 ```
 
-### ERE Client (`ere-client/pyproject.toml`)
+### ERE Client (`src/ere-client/src/pyproject.toml`)
 
 ```bash
-cd ere-client
+cd src/ere-client/src
 poetry install
 ```
 
@@ -80,7 +82,7 @@ The client has minimal dependencies: `click`, `redis`, `rich`, `pydantic`, `PyYA
 Configuration is loaded from YAML with environment variable overrides:
 
 ```yaml
-# config/ere_config.yaml
+# src/config/ere_config.yaml
 service:
   name: entity-resolution-engine
   version: "1.0.0"
@@ -122,11 +124,34 @@ logging:
   traffic_log_payloads: true
 ```
 
+### Environment Variables Inside the YAML File
+
+Any scalar value in `ere_config.yaml` may reference an environment variable directly:
+
+```yaml
+messaging:
+  redis:
+    host: "${REDIS_HOST:-localhost}"   # falls back to "localhost" if unset
+    password: "${REDIS_PASSWORD}"      # required — startup fails if unset
+```
+
+Before these placeholders are resolved, `load_config()` loads a `.env` file
+(searched for starting at the current working directory and walking up, the
+same convention Docker Compose uses). Values defined in `.env` **override**
+any same-named variable already exported in the shell — so a developer's
+`.env` always wins over stray exports. `${VAR:-default}` placeholders inside
+full-line YAML comments (`# ...`) are left untouched and never trigger a
+missing-variable error.
+
 ### Environment Variable Overrides
+
+In addition to `${VAR}` substitution inside the YAML, a small set of
+variables override already-parsed config values directly — useful for
+container/CI deployments that shouldn't need to edit the YAML at all:
 
 | Variable | Overrides | Example |
 |----------|-----------|---------|
-| `ERE_CONFIG` | Config file path | `config/ere_config_docker.yaml` |
+| `ERE_CONFIG` | Config file path | `src/config/ere_config_docker.yaml` |
 | `ERE_REDIS_HOST` | `messaging.redis.host` | `redis` |
 | `ERE_REDIS_PORT` | `messaging.redis.port` | `6379` |
 | `ERE_REDIS_DB` | `messaging.redis.db` | `0` |
@@ -137,7 +162,7 @@ logging:
 ### Client Configuration
 
 ```yaml
-# ere-client/config/client_config.yaml
+# src/ere-client/src/config/client_config.yaml
 redis:
   host: localhost
   port: 6379
@@ -252,17 +277,20 @@ make lint-fix          # Auto-fix linting issues
 ### Start Specific Profiles
 
 ```bash
+# All examples assume the compose file at src/infra/docker-compose.yml
+COMPOSE="docker compose -f src/infra/docker-compose.yml"
+
 # Redis only (messaging)
-docker compose --profile redis up -d
+$COMPOSE --profile redis up -d
 
 # Redis + MongoDB
-docker compose --profile redis --profile mongodb up -d
+$COMPOSE --profile redis --profile mongodb up -d
 
 # Redis + PostgreSQL
-docker compose --profile redis --profile postgres up -d
+$COMPOSE --profile redis --profile postgres up -d
 
 # Full stack with monitoring
-docker compose --profile redis --profile mongodb --profile postgres --profile redis-insight up -d
+$COMPOSE --profile redis --profile mongodb --profile postgres --profile redis-insight up -d
 ```
 
 ### Using Makefile Shortcuts
@@ -291,14 +319,16 @@ make docker-build           # Rebuild ERE service image
 ### Local (Poetry)
 
 ```bash
+cd src
+
 # With defaults (InMemory storage, InMemory messaging)
-python -m ere.main
+poetry run python -m ere.main
 
 # With specific config
-python -m ere.main --config config/ere_config.yaml
+poetry run python -m ere.main --config config/ere_config.yaml
 
 # With Docker Redis
-ERE_REDIS_HOST=localhost python -m ere.main --config config/ere_config.yaml
+ERE_REDIS_HOST=localhost poetry run python -m ere.main --config config/ere_config.yaml
 ```
 
 ### Docker
@@ -311,13 +341,13 @@ make docker-logs    # View logs
 ### Using the Client
 
 ```bash
-cd ere-client
+cd src/ere-client/src
 
 # Send a resolution request
 poetry run ere-client resolve "ACME Corporation, London, UK"
 
 # Send from a JSON file
-poetry run ere-client send-file samples/sample_request.json
+poetry run ere-client send-file ../samples/sample_request.json
 
 # Monitor responses
 poetry run ere-client listen
@@ -391,7 +421,7 @@ This improves resolution accuracy by allowing administrators to control which pr
 
 ### Configuration Examples
 
-Property extraction is configured in `config/ere_config.yaml` under the `property_extraction` key. The structure maps entity type URIs to lists of property definitions.
+Property extraction is configured in `src/config/ere_config.yaml` under the `property_extraction` key. The structure maps entity type URIs to lists of property definitions.
 
 #### Example: Organization with Legal Name, Alt Name, and Identifier
 

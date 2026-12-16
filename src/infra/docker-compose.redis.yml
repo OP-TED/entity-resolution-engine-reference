@@ -6,7 +6,7 @@
 # to use the Docker-specific config that points to Redis by service name.
 #
 # Use this when you want the full stack without specifying profiles:
-#   docker compose -f docker-compose.yml -f docker-compose.redis.yml up
+#   docker compose -f src/infra/docker-compose.yml -f src/infra/docker-compose.redis.yml up
 #
 # This is equivalent to:
 #   docker compose --profile full up

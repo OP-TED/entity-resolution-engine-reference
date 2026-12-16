@@ -30,14 +30,15 @@ make listen
 ## Installation
 
 ```bash
+cd src
 poetry install
 ```
 
-This installs the `ere-client` CLI command in the Poetry virtualenv.
+This installs the `ere-client` CLI command in the Poetry virtualenv. `pyproject.toml` lives in `src/`, so `poetry` commands (`install`, `run`, `shell`, etc.) must be run from there — or use the `make` targets, which do this for you.
 
 ## Configuration
 
-All settings are in `config/client_config.yaml`:
+All settings are in `src/config/client_config.yaml`:
 
 ```yaml
 redis:
@@ -191,10 +192,10 @@ make test
 Or directly:
 
 ```bash
-poetry run pytest -v
+cd src && poetry run pytest -v
 ```
 
-Tests are located in `tests/features/` (Gherkin) and `tests/step_defs/` (Python step implementations).
+Tests are located in `test/features/` (Gherkin) and `test/step_defs/` (Python step implementations).
 
 ## Make Targets
 
@@ -214,9 +215,9 @@ Tests are located in `tests/features/` (Gherkin) and `tests/step_defs/` (Python 
 
 ## Usage with the ERE Service
 
-1. Start the ERE with Redis from the parent directory:
+1. Start the ERE with Redis from the repository root:
    ```bash
-   cd ..
+   cd ../..
    make docker-up-redis
    ```
 
@@ -238,4 +239,4 @@ Tests are located in `tests/features/` (Gherkin) and `tests/step_defs/` (Python 
 
 ## License
 
-Licensed under the [European Union Public Licence (EUPL) v1.2](../LICENSE).
+Licensed under the [European Union Public Licence (EUPL) v1.2](../../LICENSE).

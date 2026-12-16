@@ -21,8 +21,8 @@ endef
 
 IMAGE_NAME     = entity-resolution-engine
 IMAGE_TAG      = latest
-COMPOSE        = docker compose
-COMPOSE_REDIS  = $(COMPOSE) -f docker-compose.yml -f docker-compose.redis.yml
+COMPOSE        = docker compose -f src/infra/docker-compose.yml
+COMPOSE_REDIS  = $(COMPOSE) -f src/infra/docker-compose.redis.yml
 
 # ─── Help ────────────────────────────────────────────────────────────────────────
 
@@ -43,7 +43,7 @@ help: ## Show available targets
 .PHONY: install
 install: ## Install all dependencies via Poetry (including storage drivers)
 	$(call log_progress,Installing dependencies...)
-	@poetry install --extras all-storage
+	@cd src && poetry install --extras all-storage
 	$(call log_done,Dependencies installed.)
 
 # ─── Quality ─────────────────────────────────────────────────────────────────────
@@ -51,19 +51,19 @@ install: ## Install all dependencies via Poetry (including storage drivers)
 .PHONY: lint
 lint: ## Run ruff linter
 	$(call log_progress,Running ruff checks...)
-	@poetry run ruff check ere/ tests/
+	@cd src && poetry run ruff check ere/ ../test/
 	$(call log_done,Lint passed.)
 
 .PHONY: format
 format: ## Auto-format code with ruff
 	$(call log_progress,Formatting code...)
-	@poetry run ruff format ere/ tests/
+	@cd src && poetry run ruff format ere/ ../test/
 	$(call log_done,Code formatted.)
 
 .PHONY: lint-fix
 lint-fix: ## Auto-fix linting issues with ruff
 	$(call log_progress,Auto-fixing lint issues...)
-	@poetry run ruff check --fix ere/ tests/
+	@cd src && poetry run ruff check --fix ere/ ../test/
 	$(call log_done,Lint issues fixed.)
 
 # ─── Testing ─────────────────────────────────────────────────────────────────────
@@ -71,47 +71,47 @@ lint-fix: ## Auto-fix linting issues with ruff
 .PHONY: test
 test: ## Run all tests
 	$(call log_progress,Running all tests...)
-	@poetry run pytest -v
+	@cd src && poetry run pytest -v
 	$(call log_done,All tests passed.)
 
 .PHONY: test-bdd
 test-bdd: ## Run BDD feature tests only
 	$(call log_progress,Running BDD tests...)
-	@poetry run pytest -v -m "bdd"
+	@cd src && poetry run pytest -v -m "bdd"
 	$(call log_done,BDD tests passed.)
 
 .PHONY: test-unit
 test-unit: ## Run unit tests only
 	$(call log_progress,Running unit tests...)
-	@poetry run pytest -v -m unit
+	@cd src && poetry run pytest -v -m unit
 	$(call log_done,Unit tests passed.)
 
 .PHONY: coverage
 coverage: ## Run tests with coverage report
 	$(call log_progress,Running tests with coverage...)
-	@poetry run coverage run -m pytest
-	@poetry run coverage report --show-missing
-	@poetry run coverage html
-	$(call log_done,Coverage report generated in htmlcov/.)
+	@cd src && poetry run coverage run -m pytest
+	@cd src && poetry run coverage report --show-missing
+	@cd src && poetry run coverage html
+	$(call log_done,Coverage report generated in src/htmlcov/.)
 
 # ─── Run (local) ─────────────────────────────────────────────────────────────────
 
 .PHONY: run
 run: ## Start the ERE service locally (in-memory backends)
 	$(call log_progress,Starting ERE service locally...)
-	@poetry run python -m ere.main
+	@cd src && poetry run python -m ere.main
 
 .PHONY: run-redis
 run-redis: ## Start the ERE service locally (connecting to local Redis)
 	$(call log_progress,Starting ERE service with Redis backend...)
-	@poetry run python -m ere.main --config config/ere_config_docker.yaml
+	@cd src && poetry run python -m ere.main --config config/ere_config_docker.yaml
 
 # ─── Docker ──────────────────────────────────────────────────────────────────────
 
 .PHONY: docker-build
 docker-build: ## Build the ERE Docker image
 	$(call log_progress,Building Docker image $(IMAGE_NAME):$(IMAGE_TAG)...)
-	@docker build -t $(IMAGE_NAME):$(IMAGE_TAG) .
+	@docker build -f src/infra/Dockerfile -t $(IMAGE_NAME):$(IMAGE_TAG) .
 	$(call log_done,Docker image built.)
 
 .PHONY: docker-up
@@ -195,7 +195,7 @@ docker-restart: docker-down docker-up-full ## Restart the full stack
 .PHONY: clean
 clean: ## Remove generated/cached files
 	$(call log_progress,Cleaning...)
-	@rm -rf .pytest_cache htmlcov .coverage __pycache__ .ruff_cache
+	@rm -rf src/.pytest_cache src/htmlcov src/.coverage src/.ruff_cache
 	@find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 	@find . -type d -name "*.egg-info" -exec rm -rf {} + 2>/dev/null || true
 	$(call log_done,Clean complete.)

@@ -129,23 +129,23 @@ Detailed documentation is available in the [`docs/`](docs/) folder:
 
 | Module | Purpose |
 |--------|---------|
-| `ere/config.py` | YAML configuration loading and validation via Pydantic |
-| `ere/models.py` | Pydantic data models implementing the ERS–ERE message contract |
-| `ere/engine.py` | Core resolution/clustering logic with pluggable similarity, singleton locks, and quality enhancements |
-| `ere/messaging.py` | Transport layer (InMemory for testing, Redis with connection pool for production) |
-| `ere/storage.py` | Storage interface, in-memory backend, and factory |
-| `ere/storage_mongodb.py` | MongoDB persistent storage backend with `$vectorSearch` and blocking key queries |
-| `ere/storage_postgres.py` | PostgreSQL + pgvector persistent storage backend |
-| `ere/property_extraction.py` | Weighted property extraction pipeline with batch embedding |
-| `ere/preprocessing.py` | Text normalization filters (uppercase, strip suffixes, strip_telephone_chars, etc.) |
-| `ere/rdf_parser.py` | RDF/Turtle parser with graph caching and multi-hop property path extraction |
-| `ere/embedder.py` | HuggingFace sentence-transformers with two-tier cache (memory + filesystem) |
-| `ere/blocking.py` | Blocking key computation for search space reduction (Q4) |
-| `ere/similarity_utils.py` | Shared NumPy-based cosine similarity |
-| `ere/health.py` | HTTP liveness/readiness probe server for container orchestration |
-| `ere/service.py` | Top-level orchestration: validation, resolution, response publishing |
-| `ere/traffic.py` | Structured, colour-coded traffic logging for all incoming/outgoing messages |
-| `ere/main.py` | Entry point: consumer loop with concurrent workers and graceful shutdown |
+| `src/ere/config.py` | YAML configuration loading and validation via Pydantic |
+| `src/ere/models.py` | Pydantic data models implementing the ERS–ERE message contract |
+| `src/ere/engine.py` | Core resolution/clustering logic with pluggable similarity, singleton locks, and quality enhancements |
+| `src/ere/messaging.py` | Transport layer (InMemory for testing, Redis with connection pool for production) |
+| `src/ere/storage.py` | Storage interface, in-memory backend, and factory |
+| `src/ere/storage_mongodb.py` | MongoDB persistent storage backend with `$vectorSearch` and blocking key queries |
+| `src/ere/storage_postgres.py` | PostgreSQL + pgvector persistent storage backend |
+| `src/ere/property_extraction.py` | Weighted property extraction pipeline with batch embedding |
+| `src/ere/preprocessing.py` | Text normalization filters (uppercase, strip suffixes, strip_telephone_chars, etc.) |
+| `src/ere/rdf_parser.py` | RDF/Turtle parser with graph caching and multi-hop property path extraction |
+| `src/ere/embedder.py` | HuggingFace sentence-transformers with two-tier cache (memory + filesystem) |
+| `src/ere/blocking.py` | Blocking key computation for search space reduction (Q4) |
+| `src/ere/similarity_utils.py` | Shared NumPy-based cosine similarity |
+| `src/ere/health.py` | HTTP liveness/readiness probe server for container orchestration |
+| `src/ere/service.py` | Top-level orchestration: validation, resolution, response publishing |
+| `src/ere/traffic.py` | Structured, colour-coded traffic logging for all incoming/outgoing messages |
+| `src/ere/main.py` | Entry point: consumer loop with concurrent workers and graceful shutdown |
 
 ## Requirements
 
@@ -166,13 +166,13 @@ Detailed documentation is available in the [`docs/`](docs/) folder:
 make install
 
 # Install with MongoDB storage support
-poetry install --extras mongodb
+cd src && poetry install --extras mongodb
 
 # Install with PostgreSQL storage support
-poetry install --extras postgres
+cd src && poetry install --extras postgres
 
 # Install all storage backends
-poetry install --extras all-storage
+cd src && poetry install --extras all-storage
 
 # Run all tests (unit + BDD)
 make test
@@ -215,10 +215,10 @@ The MongoDB profile uses MongoDB Community Server 8.2 with a `mongot` sidecar fo
 
 ```bash
 # Generate keyfile and mongot password (one-time)
-bash config/mongodb/generate-secrets.sh
+bash src/config/mongodb/generate-secrets.sh
 
 # Start the MongoDB profile
-docker compose --profile mongodb up -d
+docker compose -f src/infra/docker-compose.yml --profile mongodb up -d
 ```
 
 The stack will:
@@ -284,24 +284,27 @@ The `docker-compose.yml` uses Docker Compose profiles to make Redis and Redis In
 ### Usage Examples
 
 ```bash
+# All commands below assume the compose files in src/infra/ (or run them
+# from within that directory and drop the -f flags).
+
 # ERE with in-memory backends (default)
-docker compose up -d ere
+docker compose -f src/infra/docker-compose.yml up -d ere
 
 # ERE + Redis (messaging via Redis queues)
-docker compose --profile redis up -d
+docker compose -f src/infra/docker-compose.yml --profile redis up -d
 
 # Full stack with Redis Insight GUI
-docker compose --profile full up -d
+docker compose -f src/infra/docker-compose.yml --profile full up -d
 
 # Using the override file (activates all services without profiles)
-docker compose -f docker-compose.yml -f docker-compose.redis.yml up -d
+docker compose -f src/infra/docker-compose.yml -f src/infra/docker-compose.redis.yml up -d
 ```
 
 ### Connecting to an External Redis
 
 If your ERS already runs a Redis instance (e.g., `ersys-redis` on the `ersys-local` network), you don't need the containerized one. Simply:
 
-1. Edit `config/ere_config_docker.yaml`:
+1. Edit `src/config/ere_config_docker.yaml`:
    ```yaml
    messaging:
      backend: "redis"
@@ -315,12 +318,12 @@ If your ERS already runs a Redis instance (e.g., `ersys-redis` on the `ersys-loc
 
 2. Start only the ERE container:
    ```bash
-   docker compose up -d ere
+   docker compose -f src/infra/docker-compose.yml up -d ere
    ```
 
 Or override via environment variable:
 ```bash
-ERE_REDIS_HOST=ersys-redis docker compose up -d ere
+ERE_REDIS_HOST=ersys-redis docker compose -f src/infra/docker-compose.yml up -d ere
 ```
 
 ### Ports
@@ -380,9 +383,9 @@ storage:
 
 > **Note:** The default development configuration uses `ere_dev_password` and database name `ere_prototype`. Override these via environment variables `ERE_MONGODB_URI` and `ERE_MONGODB_DATABASE` in production.
 
-Install the driver: `poetry install --extras mongodb`
+Install the driver: `cd src && poetry install --extras mongodb`
 
-Docker: `docker compose --profile mongodb up -d`
+Docker: `docker compose -f src/infra/docker-compose.yml --profile mongodb up -d`
 
 **Architecture:** The MongoDB profile runs 4 containers:
 - `ere-mongodb` — MongoDB 8.2 as a single-node replica set with keyfile auth
@@ -414,9 +417,9 @@ storage:
 
 > **Note:** The default development configuration uses `ere_dev_password` and database name `ere_prototype`. Override via environment variables in production.
 
-Install the driver: `poetry install --extras postgres`
+Install the driver: `cd src && poetry install --extras postgres`
 
-Docker: `docker compose --profile postgres up -d`
+Docker: `docker compose -f src/infra/docker-compose.yml --profile postgres up -d`
 
 ### Roadmap: FerretDB
 
@@ -429,7 +432,7 @@ When FerretDB support is validated, it will be usable by simply pointing the `mo
 
 ## Configuration
 
-All behaviour is controlled via `config/ere_config.yaml`. Key sections:
+All behaviour is controlled via `src/config/ere_config.yaml`. Key sections:
 
 ```yaml
 service:
@@ -491,8 +494,8 @@ logging:
 ```
 
 Two config files are provided:
-- `config/ere_config.yaml` — Local development (Redis on localhost)
-- `config/ere_config_docker.yaml` — Docker deployment (Redis via service name)
+- `src/config/ere_config.yaml` — Local development (Redis on localhost)
+- `src/config/ere_config_docker.yaml` — Docker deployment (Redis via service name)
 
 ## Traffic Logging
 
@@ -533,8 +536,8 @@ When used as a testing platform for the ERS, the ERE provides structured, colour
 
 Tests are organized into:
 
-- **Unit tests** (`tests/test_*.py`) — Test individual modules in isolation
-- **BDD feature tests** (`tests/features/*.feature` + `tests/step_defs/`) — Test contract compliance
+- **Unit tests** (`test/test_*.py`) — Test individual modules in isolation
+- **BDD feature tests** (`test/features/*.feature` + `test/step_defs/`) — Test contract compliance
 
 ### Running Tests
 
@@ -599,13 +602,13 @@ Guidelines for adapting the ERE to your domain:
 5. **Add entity type handlers** — Extend the property extraction configuration to handle different entity types (e.g., PERSON, PROCEDURE) with specialized XPath selectors and filter chains.
 6. **Scale workers** — Increase `limits.workers` for higher throughput. Use 2–4 for CPU-bound embedding workloads, up to 8 for I/O-bound scenarios.
 7. **Choose an embedding model** — The default `all-MiniLM-L6-v2` (384 dimensions) is lightweight but limited for very short texts. Larger models like `all-mpnet-base-v2` (768d) may improve quality at the cost of speed.
-8. **Production deployment** — Adjust resource limits, configure the health check endpoint for your orchestrator, and set proper secrets via environment variables (see `.env.example`).
+8. **Production deployment** — Adjust resource limits, configure the health check endpoint for your orchestrator, and set proper secrets via environment variables (see `src/infra/.env.example`).
 
 ## Production Deployment
 
 ### Environment Variables
 
-All sensitive configuration should be provided via environment variables rather than config files. See `.env.example` for the full list. Key variables:
+All sensitive configuration should be provided via environment variables rather than config files. See `src/infra/.env.example` for the full list. Key variables:
 
 | Variable | Purpose | Required in Production |
 |----------|---------|----------------------|
