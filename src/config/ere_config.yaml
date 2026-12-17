@@ -9,6 +9,14 @@
 #
 # For Docker deployments, see config/ere_config_docker.yaml which sets the
 # Redis host to the Docker service name.
+#
+# Any value below may reference an environment variable instead of a literal:
+#   ${VAR_NAME}             — resolved from the environment; startup fails if unset.
+#   ${VAR_NAME:-default}    — resolved from the environment, falling back to
+#                             "default" if VAR_NAME is unset.
+# A `.env` file (searched for starting at the current working directory) is
+# loaded automatically before these placeholders are resolved. Values defined
+# there override any same-named variable already present in the shell.
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ─── Service Identity ────────────────────────────────────────────────────────
@@ -26,8 +34,7 @@ service:
   # Both formats are interchangeable — the service normalizes to short names internally.
   # Requests from the ERS may use either format in the entity_type field.
   supported_entity_types:
-    - "ORGANIZATION"
-    - "PERSON"
+    - "ORGANISATION"
 
 # ─── Messaging / Transport ──────────────────────────────────────────────────
 # Controls how the ERE communicates with the ERS (request/response channels).
@@ -37,11 +44,11 @@ messaging:
   backend: "redis"
   redis:
     # Redis server hostname. Use "localhost" for local dev, "redis" for Docker.
-    host: "localhost"
+    host: "${REDIS_HOST:-localhost}"
     port: 6379
     # Redis database number (0-15). Use different DBs to isolate environments.
     db: 0
-    password: "changeme"
+    password: "${REDIS_PASSWORD:-changeme}"
     # Channel/queue names for the ERS–ERE contract.
     # These must match what the ERS publishes to / consumes from.
     request_channel: "ere_requests"
@@ -92,7 +99,7 @@ storage:
   # FerretDB (Apache 2.0) is a wire-compatible alternative on the roadmap.
   mongodb:
     # Connection URI (supports auth, replica sets, SRV records).
-    uri: "mongodb://localhost:27017"
+    uri: "${MONGODB_URI:-mongodb://localhost:27017}"
     # Database name for ERE collections.
     database: "ere"
     # Collection names (customizable to avoid conflicts with other apps).
@@ -106,7 +113,7 @@ storage:
     port: 5432
     database: "ere"
     user: "ere"
-    password: ""
+    password: "${POSTGRES_PASSWORD:-}"
     # Vector embedding dimension for pgvector similarity search.
     # Must match the output dimension of your embedding model.
     # Common values: 384 (MiniLM), 768 (BERT), 1536 (OpenAI ada-002).
@@ -205,7 +212,7 @@ limits:
 # - When no property_extraction section is present for a given entity type,
 #   the system falls back to embedding the full content string directly.
 property_extraction:
-  ORGANIZATION:
+  ORGANISATION:
     - name: "legal_name"
       xpath: "org:Organization/epo:hasLegalName"
       weight: 4.0
@@ -243,4 +250,13 @@ property_extraction:
       weight: 0.0
       filter: ["uppercase", "remove_special_characters", "strip_dots"]
 
-
+# ─── Operational Limits ─────────────────────────────────────────────────────
+limits:
+  # Maximum entity content size in bytes. Larger payloads are rejected.
+  max_content_size: 1048576  # 1 MB
+  # Processing timeout in seconds (per request).
+  processing_timeout: 25
+  # Number of concurrent worker threads for request processing.
+  # Set to 1 for sequential (default), higher for parallel throughput.
+  # Recommended: 2-4 for CPU-bound embedding, up to 8 if I/O-bound.
+  workers: 4

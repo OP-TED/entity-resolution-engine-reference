@@ -93,6 +93,62 @@ class TestDockerConfig:
         assert config.storage.mongodb.uri == "mongodb://mongo-host:27017"
 
 
+class TestEnvVarSubstitution:
+    """Tests for ${VAR} / ${VAR:-default} placeholder expansion in YAML config."""
+
+    def test_placeholder_resolved_from_environment(self, tmp_path, monkeypatch):
+        """A ${VAR} placeholder is replaced with the environment variable's value."""
+        monkeypatch.setenv("TEST_REDIS_PASSWORD", "from-env")
+        config_file = tmp_path / "config.yaml"
+        config_file.write_text(
+            'messaging:\n  redis:\n    password: "${TEST_REDIS_PASSWORD}"\n'
+        )
+        config = load_config(config_file)
+        assert config.messaging.redis.password == "from-env"
+
+    def test_placeholder_falls_back_to_default(self, tmp_path, monkeypatch):
+        """A ${VAR:-default} placeholder uses the default when VAR is unset."""
+        monkeypatch.delenv("TEST_UNSET_VAR", raising=False)
+        config_file = tmp_path / "config.yaml"
+        config_file.write_text(
+            'messaging:\n  redis:\n    host: "${TEST_UNSET_VAR:-fallback-host}"\n'
+        )
+        config = load_config(config_file)
+        assert config.messaging.redis.host == "fallback-host"
+
+    def test_placeholder_without_default_raises_when_unset(self, tmp_path, monkeypatch):
+        """A ${VAR} placeholder with no default raises if VAR is unset."""
+        monkeypatch.delenv("TEST_UNSET_VAR", raising=False)
+        config_file = tmp_path / "config.yaml"
+        config_file.write_text(
+            'messaging:\n  redis:\n    host: "${TEST_UNSET_VAR}"\n'
+        )
+        with pytest.raises(ValueError, match="TEST_UNSET_VAR"):
+            load_config(config_file)
+
+    def test_placeholder_in_comment_line_is_ignored(self, tmp_path):
+        """A ${VAR} example inside a full-line comment is not expanded or validated."""
+        config_file = tmp_path / "config.yaml"
+        config_file.write_text(
+            "# Example: host: \"${UNSET_DOC_VAR}\"\n"
+            'service:\n  name: "comment-test"\n'
+        )
+        config = load_config(config_file)
+        assert config.service.name == "comment-test"
+
+    def test_dotenv_file_overrides_existing_shell_variable(self, tmp_path, monkeypatch):
+        """A .env file in the working directory takes precedence over the shell env."""
+        monkeypatch.setenv("TEST_DOTENV_VAR", "from-shell")
+        (tmp_path / ".env").write_text("TEST_DOTENV_VAR=from-dotenv\n")
+        config_file = tmp_path / "config.yaml"
+        config_file.write_text(
+            'messaging:\n  redis:\n    host: "${TEST_DOTENV_VAR}"\n'
+        )
+        monkeypatch.chdir(tmp_path)
+        config = load_config(config_file)
+        assert config.messaging.redis.host == "from-dotenv"
+
+
 class TestStorageConfig:
     """Tests for storage backend configuration models."""
 

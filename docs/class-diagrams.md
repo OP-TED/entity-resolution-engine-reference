@@ -180,7 +180,7 @@ To add a new similarity algorithm:
 
 ---
 
-## 2. ERE Client Package (`ere-client/ere_client/`)
+## 2. ERE Client Package (`src/ere-client/src/ere_client/`)
 
 The client package provides a CLI tool for interacting with the ERE service. It handles configuration, transport, message construction, and display formatting.
 

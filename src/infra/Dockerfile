@@ -10,12 +10,13 @@
 #   Stage 2 (runtime): Copies the pre-built virtualenv and application code
 #                      into a minimal Python image. Runs as non-root user.
 #
-# Build context: the entity-resolution-engine-reference directory.
+# Build context: the entity-resolution-engine-reference directory (repo root),
+# so that .dockerignore at the repo root is honoured.
 #
 # Usage:
-#   docker build -t entity-resolution-engine .
+#   docker build -f src/infra/Dockerfile -t entity-resolution-engine .
 #   docker run --rm entity-resolution-engine
-#   docker run --rm -v ./config:/app/config:ro entity-resolution-engine \
+#   docker run --rm -v ./src/config:/app/config:ro entity-resolution-engine \
 #       --config /app/config/ere_config_docker.yaml
 #
 # The image expects a YAML config file at /app/config/ere_config.yaml
@@ -40,7 +41,7 @@ ENV POETRY_VIRTUALENVS_CREATE=true
 
 # Copy only dependency-related files first. This layer is cached as long as
 # pyproject.toml and poetry.lock don't change, making rebuilds fast.
-COPY pyproject.toml poetry.lock ./
+COPY src/pyproject.toml src/poetry.lock ./
 
 # Install production dependencies only (no dev tools like pytest, ruff, etc.).
 # Include the optional storage drivers needed by the configured backends.
@@ -73,10 +74,10 @@ COPY --from=builder /build/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH"
 
 # Copy application source code (the ere/ package).
-COPY ere/ ./ere/
+COPY src/ere/ ./ere/
 
 # Copy configuration files. These can be overridden at runtime via volume mounts.
-COPY config/ ./config/
+COPY src/config/ ./config/
 
 # Set file ownership to the non-root user.
 RUN chown -R ere:ere /app

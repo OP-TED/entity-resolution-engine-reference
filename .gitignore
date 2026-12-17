@@ -45,8 +45,8 @@ Thumbs.db
 .cache/
 
 # MongoDB secrets (generated at deploy time)
-config/mongodb/keyfile
-config/mongodb/mongot-passwordFile
+src/config/mongodb/keyfile
+src/config/mongodb/mongot-passwordFile
 
 # Deployment configuration
 .env
