@@ -34,7 +34,7 @@ help: ## Show available targets
 .PHONY: install
 install: ## Install dependencies via Poetry
 	$(call log_progress,Installing dependencies...)
-	@poetry install
+	@cd src && poetry install
 	$(call log_done,Dependencies installed.)
 
 # ─── Quality ─────────────────────────────────────────────────────────────────────
@@ -42,13 +42,13 @@ install: ## Install dependencies via Poetry
 .PHONY: lint
 lint: ## Run ruff linter (requires ruff installed separately)
 	$(call log_progress,Running ruff checks...)
-	@ruff check ere_client/ || echo "  (ruff not available — skipping)"
+	@cd src && ruff check ere_client/ || echo "  (ruff not available — skipping)"
 	$(call log_done,Lint complete.)
 
 .PHONY: format
 format: ## Auto-format code with ruff (requires ruff installed separately)
 	$(call log_progress,Formatting code...)
-	@ruff format ere_client/ || echo "  (ruff not available — skipping)"
+	@cd src && ruff format ere_client/ || echo "  (ruff not available — skipping)"
 	$(call log_done,Format complete.)
 
 # ─── Testing ─────────────────────────────────────────────────────────────────────
@@ -56,40 +56,40 @@ format: ## Auto-format code with ruff (requires ruff installed separately)
 .PHONY: test
 test: ## Run all BDD tests
 	$(call log_progress,Running BDD tests...)
-	@poetry run pytest -v
+	@cd src && poetry run pytest -v
 	$(call log_done,All tests passed.)
 
 # ─── Client Commands ─────────────────────────────────────────────────────────────
 
 .PHONY: status
 status: ## Check connection status and queue lengths
-	@poetry run ere-client status
+	@cd src && poetry run ere-client status
 
 .PHONY: resolve
 resolve: ## Send a test resolution request (usage: make resolve CONTENT="entity data")
-	@poetry run ere-client resolve "$(CONTENT)"
+	@cd src && poetry run ere-client resolve "$(CONTENT)"
 
 .PHONY: listen
 listen: ## Listen for responses on the ERE response channel
-	@poetry run ere-client listen
+	@cd src && poetry run ere-client listen
 
 .PHONY: send-sample
 send-sample: ## Send the sample request file
-	@poetry run ere-client send-file samples/sample_request.json
+	@cd src && poetry run ere-client send-file ../samples/sample_request.json
 
 .PHONY: send-sample-exclusions
 send-sample-exclusions: ## Send the sample request with exclusions
-	@poetry run ere-client send-file samples/sample_request_with_exclusions.json
+	@cd src && poetry run ere-client send-file ../samples/sample_request_with_exclusions.json
 
 .PHONY: flush
 flush: ## Flush all pending messages from both channels
-	@poetry run ere-client flush --yes
+	@cd src && poetry run ere-client flush --yes
 
 # ─── Clean ───────────────────────────────────────────────────────────────────────
 
 .PHONY: clean
 clean: ## Remove caches
 	$(call log_progress,Cleaning...)
-	@rm -rf __pycache__ .ruff_cache
+	@rm -rf src/.ruff_cache
 	@find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 	$(call log_done,Clean complete.)

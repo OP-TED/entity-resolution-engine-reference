@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "composio": {
+      "command": "curl",
+      "args": [
+        "-X GET",
+        "--header", "Accept: application/json",
+        "https://connect.composio.dev/mcp"
+      ],
+      "transport": "http",
+      "url": "https://connect.composio.dev/mcp"
+    }
+  },
+  "description": "Composio MCP server for connecting to 1500+ apps",
+  "auth": {
+    "type": "none",
+    "oauth_handling": "automatic"
+  }
+}

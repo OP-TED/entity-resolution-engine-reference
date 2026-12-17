@@ -8,6 +8,9 @@ defaults.
 
 Features:
     - YAML-based configuration with full Pydantic validation
+    - ``${VAR}`` / ``${VAR:-default}`` placeholder expansion inside the YAML,
+      resolved from environment variables (a `.env` file is loaded first and
+      takes precedence over any same-named variables already in the shell)
     - Environment variable overrides for container/CI deployments
     - Sensible defaults for every parameter (zero-config startup)
     - Type-safe access to messaging, storage, clustering, embedding, and logging settings
@@ -24,12 +27,26 @@ Usage:
     # Use defaults (no file needed)
     config = load_config()
 
+Environment Variable Substitution:
+    Any scalar value in the YAML file may reference an environment variable:
+
+        redis:
+          password: "${REDIS_PASSWORD}"          # required, errors if unset
+          host: "${REDIS_HOST:-localhost}"        # optional, falls back to default
+
+    Before substitution, a `.env` file is loaded (searched for starting at the
+    current working directory and walking up, same as Docker Compose). Values
+    defined in `.env` override variables already present in the environment,
+    so a developer's `.env` always wins over stray shell exports.
+
 Dependencies:
     - pydantic: Provides runtime validation, default values, and serialization
       for all configuration sections. Chosen for its ergonomic API and strong
       typing support over alternatives like dataclasses or attrs.
     - PyYAML: Parses YAML configuration files. YAML is preferred over JSON/TOML
       for human-readable, comment-friendly configuration.
+    - python-dotenv: Loads `.env` files into the process environment before
+      YAML placeholders are resolved.
 
 Architecture:
     The module follows the **Configuration as Code** pattern: all runtime behavior
@@ -39,10 +56,12 @@ Architecture:
 """
 
 import os
+import re
 from pathlib import Path
 from typing import Literal, Optional
 
 import yaml
+from dotenv import find_dotenv, load_dotenv
 from pydantic import BaseModel, Field, model_validator
 
 
@@ -488,13 +507,53 @@ class EREConfig(BaseModel):
 
 # ─── Loading ─────────────────────────────────────────────────────────────────
 
+# Matches ${VAR} and ${VAR:-default} placeholders anywhere in the raw YAML text.
+_ENV_VAR_PATTERN = re.compile(r"\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(:-(?P<default>[^}]*))?\}")
+
+
+def _expand_env_vars(text: str) -> str:
+    """Expand ``${VAR}`` / ``${VAR:-default}`` placeholders in raw YAML text.
+
+    Substitution happens line-by-line before YAML parsing, so placeholders
+    may appear anywhere a scalar value is expected (strings, numbers, etc.).
+    Full-line comments (lines whose first non-whitespace character is ``#``)
+    are left untouched, so documentation examples such as
+    ``# Use ${VAR_NAME} to override`` do not get expanded or raise errors.
+
+    Raises:
+        ValueError: If a placeholder has no matching environment variable and
+            no default was supplied.
+    """
+
+    def _replace(match: re.Match[str]) -> str:
+        name = match.group("name")
+        default = match.group("default")
+        value = os.environ.get(name)
+        if value is not None:
+            return value
+        if default is not None:
+            return default
+        raise ValueError(
+            f"Config references environment variable '{name}' which is not set "
+            f"and has no default (use ${{{name}:-default}} to supply one)"
+        )
+
+    lines = [
+        line if line.lstrip().startswith("#") else _ENV_VAR_PATTERN.sub(_replace, line)
+        for line in text.splitlines(keepends=True)
+    ]
+    return "".join(lines)
+
 
 def load_config(path: Optional[str | Path] = None) -> EREConfig:
     """Load ERE configuration from a YAML file with environment variable overrides.
 
-    Reads the specified YAML file, validates all values via Pydantic, and then
-    applies environment variable overrides for deployment flexibility. If no
-    path is provided, returns a fully-defaulted configuration.
+    Reads the specified YAML file, expands any ``${VAR}`` / ``${VAR:-default}``
+    placeholders using the environment (loading a `.env` file first, which
+    takes precedence over already-set shell variables), validates all values
+    via Pydantic, and then applies the legacy ``ERE_*`` overrides for
+    deployment flexibility. If no path is provided, returns a fully-defaulted
+    configuration.
 
     Args:
         path: Path to the YAML config file. If None, returns default config.
@@ -505,6 +564,8 @@ def load_config(path: Optional[str | Path] = None) -> EREConfig:
 
     Raises:
         FileNotFoundError: If the specified config file does not exist.
+        ValueError: If the YAML references an unset environment variable
+            without a default.
         yaml.YAMLError: If the file contains invalid YAML syntax.
         pydantic.ValidationError: If values fail validation constraints
             (e.g., similarity_threshold outside [0, 1]).
@@ -525,8 +586,16 @@ def load_config(path: Optional[str | Path] = None) -> EREConfig:
     if not config_path.exists():
         raise FileNotFoundError(f"Configuration file not found: {config_path}")
 
+    # Load `.env` into the process environment before resolving placeholders.
+    # Search starts at the current working directory (like Docker Compose),
+    # not the location of this source file. override=True so `.env` values
+    # win over same-named variables already exported in the shell.
+    load_dotenv(find_dotenv(usecwd=True), override=True)
+
     with open(config_path) as f:
-        raw = yaml.safe_load(f) or {}
+        raw_text = f.read()
+
+    raw = yaml.safe_load(_expand_env_vars(raw_text)) or {}
 
     config = EREConfig.model_validate(raw)
 
@@ -536,27 +605,27 @@ def load_config(path: Optional[str | Path] = None) -> EREConfig:
     # This is a common pattern in containerized services where connection
     # details are injected via environment (e.g., Docker Compose, Kubernetes).
 
-    redis_host = os.getenv("ERE_REDIS_HOST")
+    redis_host = os.getenv("REDIS_HOST")
     if redis_host:
         config.messaging.redis.host = redis_host
 
-    redis_port = os.getenv("ERE_REDIS_PORT")
+    redis_port = os.getenv("REDIS_PORT")
     if redis_port:
         config.messaging.redis.port = int(redis_port)
 
-    redis_db = os.getenv("ERE_REDIS_DB")
+    redis_db = os.getenv("REDIS_DB")
     if redis_db:
         config.messaging.redis.db = int(redis_db)
 
-    redis_password = os.getenv("ERE_REDIS_PASSWORD")
+    redis_password = os.getenv("REDIS_PASSWORD")
     if redis_password:
         config.messaging.redis.password = redis_password
 
-    mongodb_uri = os.getenv("ERE_MONGODB_URI")
+    mongodb_uri = os.getenv("MONGODB_URI")
     if mongodb_uri:
         config.storage.mongodb.uri = mongodb_uri
 
-    mongodb_database = os.getenv("ERE_MONGODB_DATABASE")
+    mongodb_database = os.getenv("MONGODB_DATABASE")
     if mongodb_database:
         config.storage.mongodb.database = mongodb_database
 

@@ -22,7 +22,7 @@ description = """
 authors = [
     {name = "Victorio BENTIVOGLI", email = "victorio.bentivogli@ext.ec.europa.eu"}
 ]
-readme = "README.md"
+readme = "../README.md"
 license = "EUPL-1.2"
 requires-python = ">=3.12"
 
@@ -34,6 +34,9 @@ python = ">=3.12,<4.0"
 pydantic = ">=2.10.6,<3.0.0"
 # PyYAML: YAML configuration file parsing.
 pyyaml = ">=6.0,<7.0"
+# python-dotenv: Loads .env files so YAML config placeholders (${VAR}) can be
+# overridden per-environment without exporting shell variables.
+python-dotenv = ">=1.0,<2.0"
 # Redis: Client library for the Redis message broker.
 redis = ">=5.0,<6.0"
 # sentence-transformers: Hugging Face embedding models for text similarity.
@@ -96,7 +99,7 @@ target-version = "py312"
 # ─── Pytest Configuration ────────────────────────────────────────────────────
 [tool.pytest.ini_options]
 # Default test discovery path.
-testpaths = ["tests"]
+testpaths = ["../test"]
 # Custom markers for selective test execution.
 markers = [
     "unit: Unit tests (fast, no external dependencies)",
