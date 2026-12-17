@@ -2,8 +2,8 @@
 ERE Client
 ==========
 
-CLI tool for testing the ERE prototype by publishing entity resolution
-requests to Redis and consuming/displaying responses.
+CLI tool for the Entity Resolution Engine. Publishes entity resolution
+requests to Redis and consumes/displays responses.
 
 This client simulates the ERS (Entity Resolution System) side of the
 ERS–ERE contract, allowing developers to:
@@ -22,4 +22,4 @@ Modules:
 Licensed under the European Union Public Licence (EUPL) v1.2.
 """
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"

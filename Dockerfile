@@ -1,5 +1,5 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# ERE Prototype — Multi-stage Docker Build
+# Entity Resolution Engine — Multi-stage Docker Build
 # ─────────────────────────────────────────────────────────────────────────────
 # This Dockerfile produces a lean production image with only runtime
 # dependencies installed. It uses a two-stage build:
@@ -10,12 +10,12 @@
 #   Stage 2 (runtime): Copies the pre-built virtualenv and application code
 #                      into a minimal Python image. Runs as non-root user.
 #
-# Build context: the ere-prototype-template directory.
+# Build context: the entity-resolution-engine-reference directory.
 #
 # Usage:
-#   docker build -t ere-prototype .
-#   docker run --rm ere-prototype
-#   docker run --rm -v ./config:/app/config:ro ere-prototype \
+#   docker build -t entity-resolution-engine .
+#   docker run --rm entity-resolution-engine
+#   docker run --rm -v ./config:/app/config:ro entity-resolution-engine \
 #       --config /app/config/ere_config_docker.yaml
 #
 # The image expects a YAML config file at /app/config/ere_config.yaml
@@ -54,10 +54,10 @@ RUN poetry install --only=main --no-root --no-interaction --no-ansi --extras all
 FROM python:3.12-slim AS runtime
 
 # Image metadata (OCI labels)
-LABEL maintainer="ERE Developer <dev@example.com>"
-LABEL description="Entity Resolution Engine (ERE) Prototype — ERS–ERE contract implementation"
-LABEL version="0.1.0"
-LABEL org.opencontainers.image.source="https://github.com/your-org/ere-prototype"
+LABEL maintainer="Victorio BENTIVOGLI <victorio.bentivogli@ext.ec.europa.eu>"
+LABEL description="Entity Resolution Engine (ERE) — ERS–ERE contract implementation"
+LABEL version="1.0.0"
+LABEL org.opencontainers.image.source="https://github.com/OP-TED/entity-resolution-engine-reference"
 
 # Create a dedicated non-root user for security.
 # The ERE service does not need root privileges.

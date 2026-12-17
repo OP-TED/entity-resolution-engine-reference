@@ -1,12 +1,11 @@
-# ERE Prototype Template
+# Entity Resolution Engine (ERE)
 
-A modular, configurable Entity Resolution Engine (ERE) prototype that implements the ERS–ERE contract defined in [entity-resolution-spec](../../entity-resolution-spec/).
+A modular, configurable Entity Resolution Engine implementing the ERS–ERE contract defined in [entity-resolution-spec](../../entity-resolution-spec/).
 
-This template provides a working skeleton for building conformant ERE implementations, complete with BDD test cases, pluggable storage backends (MongoDB, PostgreSQL+pgvector), YAML-based configuration, Docker deployment, and structured traffic logging for use as an ERS testing platform.
+The ERE resolves entity mentions to clusters of equivalence using embedding-based similarity, weighted property extraction from RDF/TTL content, and pluggable storage backends. It communicates with the Entity Resolution Service (ERS) via Redis message queues and supports concurrent multi-worker processing.
 
-To build your own ERE, you can start by cloning this repository, choosing the storage engine (InMemory, Postgres or MongoDN) and selecting the components you need. Then implement the "clustering" code that adjusts to your particular use case.
-
-**Note**: Currently the configuration files enable MongoDB for storage.
+**Storage backends:** InMemory (testing), MongoDB 8.2 with mongot vector search, PostgreSQL + pgvector.
+**Default configuration:** MongoDB storage with Redis messaging.
 
 ## Key Features
 
@@ -375,9 +374,11 @@ Document-based storage using MongoDB Community Server 8.2+ with native `$vectorS
 storage:
   backend: "mongodb"
   mongodb:
-    uri: "mongodb://ere:ere_dev_password@mongodb:27017/ere_prototype?authSource=admin&directConnection=true"
-    database: "ere_prototype"
+    uri: "mongodb://ere:${MONGODB_PASSWORD}@mongodb:27017/ere?authSource=admin&directConnection=true"
+    database: "ere"
 ```
+
+> **Note:** The default development configuration uses `ere_dev_password` and database name `ere_prototype`. Override these via environment variables `ERE_MONGODB_URI` and `ERE_MONGODB_DATABASE` in production.
 
 Install the driver: `poetry install --extras mongodb`
 
@@ -405,11 +406,13 @@ storage:
   postgres:
     host: "localhost"
     port: 5432
-    database: "ere_prototype"
+    database: "ere"
     user: "ere"
-    password: "ere_dev_password"
+    password: "${POSTGRES_PASSWORD}"
     vector_dimension: 384
 ```
+
+> **Note:** The default development configuration uses `ere_dev_password` and database name `ere_prototype`. Override via environment variables in production.
 
 Install the driver: `poetry install --extras postgres`
 
@@ -448,7 +451,7 @@ messaging:
   redis:
     host: "localhost"
     port: 6379
-    password: "changeme"
+    password: "${REDIS_PASSWORD}"
     request_channel: "ere_requests"
     response_channel: "ere_responses"
   poll_timeout: 5
@@ -457,7 +460,7 @@ storage:
   backend: "mongodb"              # in_memory | mongodb | postgres
   mongodb:
     uri: "mongodb://localhost:27017"
-    database: "ere_prototype"
+    database: "ere"
 
 embedding:
   enabled: true
@@ -544,7 +547,7 @@ make coverage      # Tests with coverage report
 
 ## Contract Compliance
 
-This template implements the following contract guarantees:
+This implementation provides the following contract guarantees:
 
 - **Type discrimination** — `type` field enables polymorphic deserialization
 - **Correlation** — `ere_request_id` links responses to requests
@@ -585,9 +588,9 @@ This template implements the following contract guarantees:
 | `clean-docker` | Remove Docker images/volumes |
 | `clean-all` | Full cleanup |
 
-## Extending
+## Tuning & Customisation
 
-To build a production ERE from this template:
+Guidelines for adapting the ERE to your domain:
 
 1. **Tune property extraction weights** — Adjust weights in the `property_extraction` config section based on your domain. Properties like `legal_name` should have high weight (most discriminative), while structured identifiers should have lower weight.
 2. **Tune similarity thresholds** — Adjust `similarity_threshold` based on evaluation results. Higher values reduce false positives but increase singletons.
@@ -595,8 +598,39 @@ To build a production ERE from this template:
 4. **Choose a storage backend** — MongoDB with mongot for vector search at scale, or PostgreSQL + pgvector as an alternative.
 5. **Add entity type handlers** — Extend the property extraction configuration to handle different entity types (e.g., PERSON, PROCEDURE) with specialized XPath selectors and filter chains.
 6. **Scale workers** — Increase `limits.workers` for higher throughput. Use 2–4 for CPU-bound embedding workloads, up to 8 for I/O-bound scenarios.
-7. **Consider a better embedding model** — The default `all-MiniLM-L6-v2` (384 dimensions) is lightweight but limited for very short texts. Larger models like `all-mpnet-base-v2` (768d) may improve quality at the cost of speed.
-8. **Customize Docker** — Adjust resource limits, configure the health check endpoint for your orchestrator, or integrate with Kubernetes.
+7. **Choose an embedding model** — The default `all-MiniLM-L6-v2` (384 dimensions) is lightweight but limited for very short texts. Larger models like `all-mpnet-base-v2` (768d) may improve quality at the cost of speed.
+8. **Production deployment** — Adjust resource limits, configure the health check endpoint for your orchestrator, and set proper secrets via environment variables (see `.env.example`).
+
+## Production Deployment
+
+### Environment Variables
+
+All sensitive configuration should be provided via environment variables rather than config files. See `.env.example` for the full list. Key variables:
+
+| Variable | Purpose | Required in Production |
+|----------|---------|----------------------|
+| `ERE_CONFIG` | Path to YAML config file | Yes |
+| `ERE_REDIS_HOST` | Redis hostname | Yes |
+| `ERE_REDIS_PASSWORD` | Redis authentication | Yes |
+| `ERE_MONGODB_URI` | Full MongoDB connection URI | If using MongoDB |
+| `ERE_MONGODB_DATABASE` | MongoDB database name | If using MongoDB |
+| `POSTGRES_PASSWORD` | PostgreSQL password | If using PostgreSQL |
+
+### Health Checks
+
+The service exposes HTTP health endpoints on port 8081 suitable for container orchestrators:
+
+- `GET /health/live` — Liveness probe (process is running)
+- `GET /health/ready` — Readiness probe (all components initialised, consumer loop active)
+
+### Security Considerations
+
+- **Credentials:** Never commit real credentials. Use `.env` files (gitignored) or a secrets manager. The config files in this repository contain development-only defaults.
+- **Non-root container:** The Docker image runs as a dedicated `ere` user (non-root).
+- **Network isolation:** The Docker Compose stack uses a dedicated bridge network. Only explicitly mapped ports are accessible from the host.
+- **Redis auth:** Always enable `requirepass` in production. The development default (`changeme`) must be replaced.
+- **MongoDB auth:** The init script creates users with minimal required roles. Use keyfile authentication for replica set internal communication.
+- **Traffic logging:** The `traffic_log_payloads` setting logs full message content to stdout. Disable or restrict `traffic_log_max_content_length` in production if entity content is sensitive.
 
 ## License
 

@@ -1,8 +1,8 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # ERE Client — Project Configuration
 # ─────────────────────────────────────────────────────────────────────────────
-# CLI tool for testing the ERE prototype by publishing resolution requests
-# to Redis and consuming responses.
+# CLI tool for the Entity Resolution Engine. Publishes resolution requests
+# to Redis and consumes responses.
 #
 # Managed by Poetry (https://python-poetry.org/).
 # Install: poetry install
@@ -11,13 +11,13 @@
 
 [project]
 name = "ere-client"
-version = "0.1.0"
+version = "1.0.0"
 description = """
-  CLI client for testing the ERE prototype.
+  CLI client for the Entity Resolution Engine.
   Publishes entity resolution requests to Redis and displays responses.
 """
 authors = [
-    {name = "ERE Developer", email = "dev@example.com"}
+    {name = "Victorio BENTIVOGLI", email = "victorio.bentivogli@ext.ec.europa.eu"}
 ]
 readme = "README.md"
 license = "EUPL-1.2"

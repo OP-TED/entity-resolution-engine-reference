@@ -1,6 +1,6 @@
 """
-ERE Prototype Template
-======================
+Entity Resolution Engine
+=========================
 
 A modular, configurable Entity Resolution Engine (ERE) that implements
 the ERS–ERE contract for entity resolution via asynchronous messaging.
@@ -28,4 +28,4 @@ Modules:
     main                - Entry point with concurrent consumer loop
 """
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"

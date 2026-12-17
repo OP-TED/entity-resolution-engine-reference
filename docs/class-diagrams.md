@@ -1,6 +1,6 @@
 # Class Diagrams
 
-This document contains UML class diagrams for the ERE Prototype Template, showing type hierarchies, abstract interfaces, relationships, and key method signatures.
+This document contains UML class diagrams for the Entity Resolution Engine, showing type hierarchies, abstract interfaces, relationships, and key method signatures.
 
 For runtime behaviour, see [sequence-diagrams.md](sequence-diagrams.md). For component architecture, see [architecture.md](architecture.md).
 

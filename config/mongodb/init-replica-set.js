@@ -5,7 +5,7 @@
 //   1. Initiate the single-node replica set (required for mongot change streams)
 //   2. Wait for the replica set to elect a primary
 //   3. Create the mongotUser with the searchCoordinator role
-//   4. Create the ere application user for the ERE prototype
+//   4. Create the ere application user for the ERE service
 //
 // Usage (from docker exec or entrypoint):
 //   mongosh -u admin -p <password> --authenticationDatabase admin < init-replica-set.js
@@ -59,7 +59,7 @@ try {
 }
 
 // Step 4: Create the ERE application user
-const ereDb = db.getSiblingDB("ere_prototype");
+const ereDb = db.getSiblingDB("ere");
 
 try {
     ereDb.getUser("ere");
@@ -69,11 +69,11 @@ try {
         user: "ere",
         pwd: "ere_dev_password",
         roles: [
-            { role: "readWrite", db: "ere_prototype" },
-            { role: "dbAdmin", db: "ere_prototype" }
+            { role: "readWrite", db: "ere" },
+            { role: "dbAdmin", db: "ere" }
         ]
     });
-    print("Created ere user with readWrite + dbAdmin on ere_prototype.");
+    print("Created ere user with readWrite + dbAdmin on ere.");
 }
 
 print("Initialization complete.");

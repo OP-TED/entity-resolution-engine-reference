@@ -86,7 +86,7 @@ def _print_banner(config) -> None:
 ║   ███████╗██║  ██║███████╗                                           ║
 ║   ╚══════╝╚═╝  ╚═╝╚══════╝                                           ║
 ║                                                                      ║
-║   Entity Resolution Engine — Prototype Template                      ║
+║   Entity Resolution Engine                                           ║
 ║                                                                      ║
 ╚══════════════════════════════════════════════════════════════════════╝{RESET}
 
@@ -160,7 +160,7 @@ def main() -> None:
     and enters the consumer loop.
     """
     # Parse arguments
-    parser = argparse.ArgumentParser(description="ERE Prototype Service")
+    parser = argparse.ArgumentParser(description="Entity Resolution Engine Service")
     parser.add_argument(
         "--config",
         type=str,

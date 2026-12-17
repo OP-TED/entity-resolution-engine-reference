@@ -182,7 +182,7 @@ class TrafficLogger:
             marker = "★" if i == 0 else "·"
             lines.append(
                 f"    {OUTGOING_COLOR}{marker}{RESET} "
-                f"{VALUE_COLOR}{candidate.cluster_id[:40]}{RESET}"
+                f"{VALUE_COLOR}{candidate.cluster_id}{RESET}"
                 f"  conf={candidate.confidence_score:.3f}"
                 f"  sim={candidate.similarity_score:.3f}"
             )

@@ -1,7 +1,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# ERE Prototype Configuration
+# Entity Resolution Engine — Configuration
 # ─────────────────────────────────────────────────────────────────────────────
-# This YAML file controls all configurable aspects of the ERE prototype.
+# This YAML file controls all configurable aspects of the ERE service.
 # Adjust values to tune clustering behaviour, messaging, and operational limits.
 #
 # All sections are optional — missing sections use sensible defaults defined
@@ -15,9 +15,9 @@
 # Declares what this ERE instance is and what entity types it supports.
 service:
   # Human-readable service name (appears in logs and startup banner).
-  name: "ere-prototype"
+  name: "entity-resolution-engine"
   # Semantic version of this ERE deployment.
-  version: "0.1.0"
+  version: "1.0.0"
   # Supported entity types. Accepts both short names and full RDF URIs:
   #   Short names: "ORGANIZATION", "PERSON", "PROCEDURE"
   #   Full URIs:   "http://www.w3.org/ns/org#Organization",
@@ -94,7 +94,7 @@ storage:
     # Connection URI (supports auth, replica sets, SRV records).
     uri: "mongodb://localhost:27017"
     # Database name for ERE collections.
-    database: "ere_prototype"
+    database: "ere"
     # Collection names (customizable to avoid conflicts with other apps).
     entities_collection: "entities"
     clusters_collection: "clusters"
@@ -104,7 +104,7 @@ storage:
   postgres:
     host: "localhost"
     port: 5432
-    database: "ere_prototype"
+    database: "ere"
     user: "ere"
     password: ""
     # Vector embedding dimension for pgvector similarity search.

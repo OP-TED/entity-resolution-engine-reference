@@ -19,7 +19,7 @@ endef
 
 # ─── Variables ───────────────────────────────────────────────────────────────────
 
-IMAGE_NAME     = ere-prototype
+IMAGE_NAME     = entity-resolution-engine
 IMAGE_TAG      = latest
 COMPOSE        = docker compose
 COMPOSE_REDIS  = $(COMPOSE) -f docker-compose.yml -f docker-compose.redis.yml
@@ -29,7 +29,7 @@ COMPOSE_REDIS  = $(COMPOSE) -f docker-compose.yml -f docker-compose.redis.yml
 .PHONY: help
 help: ## Show available targets
 	@echo ""
-	@echo "ERE Prototype Template — Make Targets"
+	@echo "Entity Resolution Engine — Make Targets"
 	@echo ""
 	@echo "  Development:"
 	@awk 'BEGIN {FS = ":.*##"} \

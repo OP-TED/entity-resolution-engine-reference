@@ -1,8 +1,8 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# ERE Prototype Template — Project Configuration
+# ERE Reference Implementation — Project Configuration
 # ─────────────────────────────────────────────────────────────────────────────
 # This file defines the Python project metadata, dependencies, build system,
-# and tool configurations for the ERE prototype template.
+# and tool configurations for the ERE Reference Implementation.
 #
 # Managed by Poetry (https://python-poetry.org/).
 # Install: poetry install
@@ -11,16 +11,16 @@
 # ─────────────────────────────────────────────────────────────────────────────
 
 [project]
-name = "ere-prototype-template"
+name = "entity-resolution-engine-reference"
 version = "1.0.0"
 description = """
-  A modular, configurable Entity Resolution Engine (ERE) prototype template.
+  A modular, configurable Entity Resolution Engine (ERE).
 
   Implements the ERS–ERE contract defined in entity-resolution-spec,
-  providing a working skeleton for building conformant ERE implementations.
+  providing a working and conformant ERE implementations.
 """
 authors = [
-    {name = "ERE Developer", email = "ere@ted.europa.eu"}
+    {name = "Victorio BENTIVOGLI", email = "victorio.bentivogli@ext.ec.europa.eu"}
 ]
 readme = "README.md"
 license = "EUPL-1.2"
